@@ -998,6 +998,13 @@ def run_checks(stack: Stack, strict_ports: bool = True) -> int:
         if info and subprocess.run(["docker", "volume", "inspect", volume], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
             record("fail", f"Reference extension needs the Docker volume '{volume}'", "Start the local Jenkins stack and initialise the reference deployment (docs/EXTENSIONS.md).")
 
+    if "finances" in stack.extensions:
+        finances = (Path(stack.env["FINANCES_DIR"]) if stack.env.get("FINANCES_DIR") else ROOT / "../../04-PERSONAL/finances").resolve()
+        if (finances / "aquifer" / "dbt" / "dbt_project.yml").is_file():
+            record("ok", f"Finances extension: {finances} found")
+        else:
+            record("fail", f"Finances extension needs the finances project at {finances}", "Check it out there, set FINANCES_DIR in .env, or remove 'finances' from extensions (docs/EXTENSIONS.md).")
+
     heading("Ports (127.0.0.1)")
     names = PORT_LABELS
     needed = ["trino", "airflow", "console", "minio_api", "minio_console", "registry", "kafka"]
@@ -1801,7 +1808,7 @@ def cmd_lint(args) -> int:
     stack = Stack.load()
     require_docker(stack)
     failures = 0
-    for extensions in ([], ["reference"]):
+    for extensions in ([], ["reference"], ["finances"]):
         stack.effective["extensions"] = extensions
         result = stack.compose("config", "--quiet", profiles=ALL_PROFILES, check=False, capture=True)
         label = "core" + (" + " + ", ".join(extensions) if extensions else "")

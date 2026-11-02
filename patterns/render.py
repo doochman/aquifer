@@ -16,7 +16,7 @@ PRESETS = {
 }
 PORTS = {"trino": 8093, "airflow": 8095, "console": 8094, "minio_api": 9000, "minio_console": 9001, "kafka": 19092, "registry": 18081, "showcase": 8200, "prometheus": 8290, "grafana": 8291, "superset": 8280, "flink": 8283, "notebook": 8284}
 PROFILES = {"observability", "streaming", "analytics", "spark", "notebook"}
-EXTENSIONS = {"reference"}
+EXTENSIONS = {"reference", "finances"}
 
 
 def effective(resolved: dict, environment: dict) -> dict:

@@ -1,0 +1,14 @@
+# Extension: personal finances (the FLUID finance data products, built with dbt on this stack).
+# Enable with `extensions: [finances]` in pattern.yaml or LAKEHOUSE_EXTENSIONS=finances in .env.
+# Needs the finances project checked out at ../../04-PERSONAL/finances (override with FINANCES_DIR in .env).
+# It adds one DAG, `finance_data_products`, that lands the raw files and runs the finance dbt project against Trino.
+
+x-finances-airflow: &finances-airflow
+  volumes:
+    - ${FINANCES_DIR:-../../04-PERSONAL/finances}:/opt/finances:ro
+    - ${FINANCES_DIR:-../../04-PERSONAL/finances}/aquifer/airflow:/opt/airflow/dags/extensions/finances:ro
+
+services:
+  airflow-api-server: *finances-airflow
+  airflow-scheduler: *finances-airflow
+  airflow-dag-processor: *finances-airflow

@@ -55,7 +55,10 @@ class PatternTests(unittest.TestCase):
         self.assertEqual(render.resolve(self.config())["extensions"], [])
         self.assertEqual(render.effective(resolved, {"LAKEHOUSE_EXTENSIONS": ""})["extensions"], [])
         self.assertEqual(render.effective(render.resolve(self.config()), {"LAKEHOUSE_EXTENSIONS": "reference"})["extensions"], ["reference"])
-        for invalid in (["unknown"], ["reference", "reference"], "reference"):
+        self.assertEqual(render.resolve({**self.config(), "extensions": ["finances"]})["extensions"], ["finances"])
+        self.assertEqual(render.resolve({**self.config(), "extensions": ["reference", "finances"]})["extensions"], ["reference", "finances"])
+        self.assertEqual(render.effective(render.resolve(self.config()), {"LAKEHOUSE_EXTENSIONS": "finances"})["extensions"], ["finances"])
+        for invalid in (["unknown"], ["reference", "reference"], ["finances", "finances"], "reference"):
             with self.subTest(invalid=invalid):
                 with self.assertRaises(ValueError):
                     render.resolve({**self.config(), "extensions": invalid})

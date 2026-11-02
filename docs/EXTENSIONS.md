@@ -83,6 +83,18 @@ consumer conditions; other tables stay open. User headers are not authenticated,
 not fully modelled. Airflow and the showcase read the atomic `current` release pointer; Jenkins keeps previous clean releases
 with file hashes and build provenance. The showcase cannot write the profile table.
 
+## finances: personal finance data products
+
+Mounts the finances project read-only into the Airflow containers (`/opt/finances`) and its `aquifer/airflow` folder as a DAG
+folder, which adds the DAG `finance_data_products`: land the raw files, then `dbt build` bronze, silver and gold and run the
+reconciliation tests, all against Trino. Nothing else in the stack changes.
+
+```sh
+# pattern.yaml: extensions: [finances]     (project at ../../04-PERSONAL/finances, or FINANCES_DIR in .env)
+./lakehouse doctor
+./lakehouse up
+```
+
 ### Upgrading from earlier versions of this stack
 
 Before the extension split the reference was part of the core file and the default project name was `tdp-lakehouse`.
