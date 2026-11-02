@@ -98,10 +98,10 @@ services:
     depends_on: !override
       - minio
 
-  # Storage is reachable only from inside the compose network; the console stays on loopback for operators.
+  # Storage is reachable only from inside the compose network: no S3 port and no console port on the host. The console, signed in with the
+  # root key, reads every tenant's raw files; open it deliberately and briefly (docs/SECURE-PROFILE.md) instead of leaving it published.
   minio:
-    ports: !override
-      - "127.0.0.1:${HOST_MINIO_CONSOLE_PORT:-9001}:9001"
+    ports: !reset []
 
   trino:
     depends_on: !override

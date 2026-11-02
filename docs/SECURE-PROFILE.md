@@ -15,7 +15,7 @@ at the end of this page says which of its reasons remain.
 | Trino and storage keys | Trino holds the MinIO root key | Trino holds **no** storage key; the catalog vends a credential scoped to one table |
 | Trino access | Anyone, fixed identity | An access-control plugin: every query must carry a signed capability token, bound to the user name |
 | What Trino can read on disk | its own config | exactly four files (bundle, bundle key, token public keys, receipts), never the secrets directory |
-| MinIO S3 API | published on a host port | reachable only inside the compose network (the console stays on loopback) |
+| MinIO | S3 API and console published on host ports | no host port at all; reachable only inside the compose network |
 | Airflow | holds the MinIO root key | holds no storage key |
 | DuckDB, the demo dbt models, Superset seeding, the Flink demo, notebooks | work against the open catalog | switched off or refused until they carry a named principal |
 
@@ -56,11 +56,21 @@ What a product may depend on. Everything else can change behind it.
 | 1 | Event backbone | Kafka API (`HOST_KAFKA_PORT`), schema registry. Topic naming is the product's choice. **Not yet authenticated.** |
 | 2 | Catalog | Iceberg REST spec on `HOST_LAKEKEEPER_PORT` (default 8185), warehouse `lkwh`. Stay on the spec; Lakekeeper is replaceable. |
 | 3 | Query engine | SQL over HTTP on `HOST_TRINO_PORT`. Identity is a capability token sent as the `pfse_token` extra credential; the plugin binds the user name to it. |
-| 4 | Object storage | S3 API, inside the compose network only. Applications never receive a storage key; only the catalog does. |
+| 4 | Object storage | S3 API, inside the compose network only (no console either). Applications never receive a storage key; only the catalog does. |
 | 5 | Orchestration | Airflow with a DAG and dbt project mount. Jobs must carry a named principal (not built). |
 | 6 | Telemetry | Prometheus metrics (observability profile). |
 | 7 | Identity | Not provided yet. The product's gateway mints tokens and the plugin verifies them with public keys. |
 | 8 | Receipts | The plugin appends one line per policy decision to `receipts.jsonl` in the run directory. |
+
+## Opening the MinIO console (deliberately, briefly)
+
+The console is the full-privilege path to every tenant's raw files, so it is not published. When an operator needs it:
+
+```sh
+docker run --rm -p 127.0.0.1:9004:9001 --network aquifer_default alpine/socat tcp-listen:9001,fork,reuseaddr tcp:minio:9001
+```
+
+then open http://127.0.0.1:9004 and stop the command when done. Credentials: `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` in `.env`.
 
 ## Verifying a build of this profile
 

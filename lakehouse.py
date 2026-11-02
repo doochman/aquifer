@@ -525,8 +525,6 @@ class Stack:
         return f"{base}?token={self.env.get(service.token_env, '')}" if token and service.token_env else base
 
     def probe_url(self, service: Service) -> str:
-        if service.key == "minio" and "secure" in self.extensions:
-            return f"http://127.0.0.1:{self.port('minio_console')}/"  # the S3 port is not published in the secure profile
         return f"http://127.0.0.1:{self.port(service.probe_port)}{service.probe}"
 
     def compose_files(self) -> List[Path]:
@@ -566,7 +564,9 @@ class Stack:
 
     def active_services(self) -> List[Service]:
         """Services that should answer: everything in the configured profiles and extensions."""
-        return [s for s in SERVICES if (not s.profile or s.profile in self.profiles) and (not s.extension or s.extension in self.extensions)]
+        # In the secure profile storage publishes no port, so there is nothing to probe from the host; lakekeeper-init proves it is up.
+        return [s for s in SERVICES if (not s.profile or s.profile in self.profiles) and (not s.extension or s.extension in self.extensions)
+                and not (s.key == "minio" and "secure" in self.extensions)]
 
     def trino(self, user: str = "lakehouse") -> Trino:
         return Trino(self.port("trino"), user=user)
