@@ -95,6 +95,20 @@ reconciliation tests, all against Trino. Nothing else in the stack changes.
 ./lakehouse up
 ```
 
+## secure: a catalog that vends per-table credentials, and a policy-enforcing Trino
+
+Replaces the unauthenticated catalog and the open Trino with Lakekeeper (short-lived credentials scoped to one table) and
+an access-control plugin that refuses any query without a signed capability token. Nothing in the data path holds a storage
+key. Needs a policy pack (`SECURE_ACCESS_CONTROL`, `SECURE_PLUGIN_DIR`, `SECURE_RUN_DIR` in `.env`) and turns the
+unauthenticated profiles (analytics, streaming, notebook, spark) off. Full description, the interface it offers and the
+honest list of what is not done: [SECURE-PROFILE.md](SECURE-PROFILE.md).
+
+```sh
+# .env
+LAKEHOUSE_EXTENSIONS=secure
+COMPOSE_PROFILES=
+```
+
 ### Upgrading from earlier versions of this stack
 
 Before the extension split the reference was part of the core file and the default project name was `tdp-lakehouse`.

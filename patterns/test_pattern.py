@@ -64,6 +64,12 @@ class PatternTests(unittest.TestCase):
                     render.resolve({**self.config(), "extensions": invalid})
         with self.assertRaises(ValueError):
             render.effective(resolved, {"LAKEHOUSE_EXTENSIONS": "unknown"})
+    def test_secure_extension_is_registered_with_its_own_port(self) -> None:
+        self.assertEqual(render.resolve({**self.config(), "extensions": ["secure"]})["extensions"], ["secure"])
+        self.assertEqual(render.resolve(self.config())["ports"]["lakekeeper"], 8185)
+        self.assertEqual(render.effective(render.resolve(self.config()), {"LAKEHOUSE_EXTENSIONS": "secure", "HOST_LAKEKEEPER_PORT": "18182"})["ports"]["lakekeeper"], 18182)
+        with self.assertRaises(ValueError):
+            render.effective(render.resolve(self.config()), {"HOST_LAKEKEEPER_PORT": "8093"})
 
 
 if __name__ == "__main__":

@@ -43,7 +43,7 @@ BANNER = r"""
   / ___ \ | |_| || |_| | | | |  _|  | |___ |  _ <
  /_/   \_\ \__\_\ \___/ |___||_|    |_____||_| \_\
 """
-ALL_PROFILES = ("analytics", "observability", "streaming", "spark", "notebook", "recovery", "security-validation")
+ALL_PROFILES = ("analytics", "observability", "streaming", "spark", "notebook", "recovery", "security-validation", "legacy-catalog")
 OPTIONAL_PROFILES = ("analytics", "observability", "streaming", "spark", "notebook")
 COMPAT_FILE = GENERATED / "compose.compat.yaml"
 MIN_COMPOSE_RESET = (2, 24, 4)
@@ -57,7 +57,7 @@ ORDER_TOPIC = "shop.orders"
 DUCKDB_INIT = "/home/duck/init.sql"
 PORT_LABELS = {"trino": "Trino", "airflow": "Airflow", "console": "Redpanda Console", "minio_api": "MinIO API", "minio_console": "MinIO console",
                "registry": "Schema Registry", "kafka": "Kafka", "superset": "Superset", "prometheus": "Prometheus", "grafana": "Grafana",
-               "showcase": "Showcase", "flink": "Flink", "notebook": "JupyterLab"}
+               "showcase": "Showcase", "flink": "Flink", "notebook": "JupyterLab", "lakekeeper": "Lakekeeper (secure catalog)"}
 SUPERSET_DASHBOARD = "/superset/dashboard/shop-overview/"
 SUPERSET_STREAMING = "/superset/dashboard/streaming-live/"
 
@@ -456,6 +456,8 @@ SERVICES = [
     Service("grafana", "Grafana (platform dashboards)", "grafana", "/d/local-lakehouse", "/api/health", profile="observability"),
     Service("prometheus", "Prometheus", "prometheus", "/", "/-/ready", profile="observability"),
     Service("showcase", "Customer Profile 360 showcase", "showcase", "/", "/api/health", extension="reference"),
+    Service("lakekeeper", "Lakekeeper (secure Iceberg catalog)", "lakekeeper", "/", "/health", extension="secure",
+            note="Vends per-table storage credentials; Trino here only answers queries that carry a signed token"),
 ]
 
 
@@ -523,6 +525,8 @@ class Stack:
         return f"{base}?token={self.env.get(service.token_env, '')}" if token and service.token_env else base
 
     def probe_url(self, service: Service) -> str:
+        if service.key == "minio" and "secure" in self.extensions:
+            return f"http://127.0.0.1:{self.port('minio_console')}/"  # the S3 port is not published in the secure profile
         return f"http://127.0.0.1:{self.port(service.probe_port)}{service.probe}"
 
     def compose_files(self) -> List[Path]:
@@ -720,6 +724,8 @@ SUPERSET_SECRET_KEY={secret}
 AIRFLOW_UID=50000
 NOTEBOOK_TOKEN={notebook}
 NOTEBOOK_UID={uid}
+LAKEKEEPER_DB_PASSWORD={lakekeeper_db}
+LAKEKEEPER_ENCRYPTION_KEY={lakekeeper_key}
 
 # --- Host ports -----------------------------------------------------------------------------
 # Written below only where the default was already taken on this machine when init ran.
@@ -729,6 +735,10 @@ NOTEBOOK_UID={uid}
 # LAKEHOUSE_EXTENSIONS=reference
 # TRINO_MEMORY_LIMIT=4g
 # AIRFLOW_SCHEDULER_MEMORY=4g
+# --- Secure profile (extension `secure`, see docs/SECURE-PROFILE.md) ----------------------------
+# SECURE_ACCESS_CONTROL=secure/policy/access-control.properties
+# SECURE_PLUGIN_DIR=secure/policy/plugin
+# SECURE_RUN_DIR=secure/policy/run
 """
 
 
@@ -748,7 +758,8 @@ def init_env(force: bool = False, quiet: bool = False, project: str = DEFAULT_PR
         say(f"Previous .env saved as {backup.name}")
     content = ENV_TEMPLATE.format(project=project, minio=generate_secret(), airflow=generate_secret(), superset=generate_secret(),
                                   notebook=generate_secret(), uid=os.getuid() if hasattr(os, "getuid") else 1000,
-                                  secret=generate_secret(42), ports=lines)
+                                  secret=generate_secret(42), ports=lines,
+                                  lakekeeper_db=generate_secret(), lakekeeper_key=generate_secret(32))
     ENV_FILE.write_text(content, encoding="utf-8")
     try:
         os.chmod(ENV_FILE, 0o600)
@@ -1005,6 +1016,22 @@ def run_checks(stack: Stack, strict_ports: bool = True) -> int:
         else:
             record("fail", f"Finances extension needs the finances project at {finances}", "Check it out there, set FINANCES_DIR in .env, or remove 'finances' from extensions (docs/EXTENSIONS.md).")
 
+    if "secure" in stack.extensions:
+        for variable, kind, default in (("SECURE_ACCESS_CONTROL", "file", "secure/policy/access-control.properties"),
+                                        ("SECURE_PLUGIN_DIR", "dir", "secure/policy/plugin"),
+                                        ("SECURE_RUN_DIR", "dir", "secure/policy/run")):
+            path = (ROOT / stack.env.get(variable, default)).resolve()
+            present = path.is_file() if kind == "file" else (path.is_dir() and any(path.iterdir()))
+            if present:
+                record("ok", f"Secure profile: {variable} -> {path}")
+            else:
+                record("fail", f"Secure profile needs {variable} to point at an existing {kind} with content ({path})",
+                       "Point it at a policy pack in .env (see docs/SECURE-PROFILE.md).")
+        unauthenticated = sorted(set(stack.profiles) & {"analytics", "streaming", "notebook", "spark"})
+        if unauthenticated:
+            record("warn", f"Profiles {', '.join(unauthenticated)} reach Trino without a principal; the secure Trino will refuse them",
+                   "Leave them off until they carry a named principal (docs/SECURE-PROFILE.md).")
+
     heading("Ports (127.0.0.1)")
     names = PORT_LABELS
     needed = ["trino", "airflow", "console", "minio_api", "minio_console", "registry", "kafka"]
@@ -1018,6 +1045,8 @@ def run_checks(stack: Stack, strict_ports: bool = True) -> int:
         needed.append("notebook")
     if "reference" in stack.extensions:
         needed.append("showcase")
+    if "secure" in stack.extensions:
+        needed.append("lakekeeper")
     busy = 0
     for name in needed:
         port = stack.port(name)
@@ -1808,7 +1837,7 @@ def cmd_lint(args) -> int:
     stack = Stack.load()
     require_docker(stack)
     failures = 0
-    for extensions in ([], ["reference"], ["finances"]):
+    for extensions in ([], ["reference"], ["finances"], ["secure"]):
         stack.effective["extensions"] = extensions
         result = stack.compose("config", "--quiet", profiles=ALL_PROFILES, check=False, capture=True)
         label = "core" + (" + " + ", ".join(extensions) if extensions else "")

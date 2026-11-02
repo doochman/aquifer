@@ -1,0 +1,135 @@
+# Extension: secure profile. A catalog that vends short-lived per-table storage credentials (Lakekeeper) and a
+# policy-enforcing Trino, so that no service in the data path holds a storage key and every query must carry a
+# signed capability token. Enable with `extensions: [secure]` in pattern.yaml or LAKEHOUSE_EXTENSIONS=secure.
+#
+# It replaces the unauthenticated Iceberg REST catalog and the open Trino of the lab profile. Everything that talked
+# to those without a principal (the demo dbt models, Superset seeding, DuckDB, notebooks, the Flink demo) is
+# therefore refused or switched off here, on purpose: they come back as named principals with scoped credentials.
+# See docs/SECURE-PROFILE.md for the contract this profile offers (the Data Platform Interface) and what is not done.
+#
+# Needs a policy pack (a Trino access-control plugin, its configuration and a run directory with the signed bundle
+# and verification keys). Point the three SECURE_* variables in .env at it; doctor checks they exist.
+
+x-lakekeeper-env: &lakekeeper-env
+  LAKEKEEPER__PG_DATABASE_URL_READ: postgresql://lakekeeper:${LAKEKEEPER_DB_PASSWORD:-lakekeeper-local}@postgres:5432/lakekeeper
+  LAKEKEEPER__PG_DATABASE_URL_WRITE: postgresql://lakekeeper:${LAKEKEEPER_DB_PASSWORD:-lakekeeper-local}@postgres:5432/lakekeeper
+  LAKEKEEPER__PG_ENCRYPTION_KEY: ${LAKEKEEPER_ENCRYPTION_KEY:-local-lakekeeper-encryption-key-change-me}
+  LAKEKEEPER__BASE_URI: http://lakekeeper:8181
+
+x-stack-logging: &stack-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  lakekeeper-db-init:
+    image: postgres:16.6
+    mem_limit: 128m
+    environment:
+      PGPASSWORD: local-platform-password
+      LAKEKEEPER_DB_PASSWORD: ${LAKEKEEPER_DB_PASSWORD:-lakekeeper-local}
+    command:
+      - sh
+      - -ec
+      - |
+        psql -h postgres -U platform -d platform -v ON_ERROR_STOP=1 -v pw="$$LAKEKEEPER_DB_PASSWORD" <<'SQL'
+        SELECT format('CREATE ROLE lakekeeper LOGIN PASSWORD %L', :'pw') WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'lakekeeper')\gexec
+        SELECT 'CREATE DATABASE lakekeeper OWNER lakekeeper' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'lakekeeper')\gexec
+        SQL
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  lakekeeper-migrate:
+    image: quay.io/lakekeeper/catalog:v0.14.2
+    mem_limit: 256m
+    logging: *stack-logging
+    environment: *lakekeeper-env
+    command: ["migrate"]
+    depends_on:
+      lakekeeper-db-init:
+        condition: service_completed_successfully
+    restart: "no"
+
+  lakekeeper:
+    image: quay.io/lakekeeper/catalog:v0.14.2
+    mem_limit: 512m
+    logging: *stack-logging
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    environment: *lakekeeper-env
+    command: ["serve"]
+    ports:
+      - "127.0.0.1:${HOST_LAKEKEEPER_PORT:-8185}:8181"
+    depends_on:
+      lakekeeper-migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # Creates the warehouse bucket and the Lakekeeper warehouse with STS credential vending. This one-shot is the only
+  # place besides the catalog itself that sees the storage key; Trino never does.
+  lakekeeper-init:
+    image: aquifer-airflow:3.3.2
+    pull_policy: never
+    mem_limit: 256m
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-localadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-local-minio-password}
+      LAKEKEEPER_URL: http://lakekeeper:8181
+      SECURE_WAREHOUSE: ${SECURE_WAREHOUSE:-lkwh}
+      SECURE_BUCKET: ${SECURE_BUCKET:-lkwarehouse}
+    volumes:
+      - ./secure/init_catalog.py:/opt/secure/init_catalog.py:ro
+    command: ["python", "/opt/secure/init_catalog.py"]
+    depends_on:
+      lakekeeper:
+        condition: service_started
+      minio:
+        condition: service_started
+    restart: "no"
+
+  # The lab catalog and DuckDB attach with no credentials and a root key. They stay defined but do not start.
+  iceberg-rest:
+    profiles: !override [legacy-catalog]
+  duckdb:
+    profiles: !override [legacy-catalog]
+    depends_on: !override
+      - minio
+
+  # Storage is reachable only from inside the compose network; the console stays on loopback for operators.
+  minio:
+    ports: !override
+      - "127.0.0.1:${HOST_MINIO_CONSOLE_PORT:-9001}:9001"
+
+  trino:
+    depends_on: !override
+      lakekeeper-init:
+        condition: service_completed_successfully
+    environment: !override
+      SECURE_PROFILE: "1"
+    volumes: !override
+      - ./secure/trino/catalog:/etc/trino/catalog:ro
+      - ./trino/config.properties:/etc/trino/config.properties:ro
+      - ${SECURE_ACCESS_CONTROL:-./secure/policy/access-control.properties}:/etc/trino/access-control.properties:ro
+      - ${SECURE_PLUGIN_DIR:-./secure/policy/plugin}:/usr/lib/trino/plugin/secure-policy:ro
+      - ${SECURE_RUN_DIR:-./secure/policy/run}:/var/pfse
+
+  # Airflow keeps running but holds no storage key. Its Trino queries are refused until a job carries a principal.
+  airflow-init:
+    environment:
+      MINIO_ROOT_USER: !reset null
+      MINIO_ROOT_PASSWORD: !reset null
+  airflow-api-server:
+    environment:
+      MINIO_ROOT_USER: !reset null
+      MINIO_ROOT_PASSWORD: !reset null
+  airflow-scheduler:
+    environment:
+      MINIO_ROOT_USER: !reset null
+      MINIO_ROOT_PASSWORD: !reset null
+  airflow-dag-processor:
+    environment:
+      MINIO_ROOT_USER: !reset null
+      MINIO_ROOT_PASSWORD: !reset null
