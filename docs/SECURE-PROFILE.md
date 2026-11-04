@@ -47,6 +47,23 @@ named principals with scoped credentials, not by relaxing the profile.
 
 `./lakehouse lint` validates the secure combination with the others.
 
+### Broker capacity
+
+The secure override sets Redpanda's open-file limits to **8192 soft / 524288 hard**.
+The former 1024 soft limit prevented new tenant topics after the local estate grew;
+Kafka returned topic error 37 (`Can not increase partition count due to FD limit`).
+These limits persist across container recreation. Check the effective limits with
+`docker exec aquifer-redpanda-1 cat /proc/1/limits`; topic-creation clients must check
+the broker's per-topic response, not treat a completed request as success.
+The growing local tenant/topic estate also reached the broker's partition-memory
+admission limit with its old 1 GiB process budget, even while actual resident
+memory was lower. The approved secure profile now uses **2 GiB** (`--memory=2G`)
+inside a **3 GiB** container limit. It preserves the same single development
+shard, addresses and data volume; no topics are deleted and no partition-memory
+safety checks are disabled. Recreate only the broker to apply it and verify
+`rpk cluster health`, then a real tenant topic-create/delete lifecycle.
+This is local capacity headroom, not a production sizing or authentication change.
+
 ## The Data Platform Interface
 
 What a product may depend on. Everything else can change behind it.

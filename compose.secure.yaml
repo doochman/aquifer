@@ -23,6 +23,24 @@ x-stack-logging: &stack-logging
     max-file: "3"
 
 services:
+  redpanda:
+    mem_limit: 3g
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --memory=2G
+      - --reserve-memory=0M
+      - --overprovisioned
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:${HOST_KAFKA_PORT:-19092}
+      - --schema-registry-addr=0.0.0.0:8081
+    ulimits:
+      nofile:
+        soft: 8192
+        hard: 524288
+
   lakekeeper-db-init:
     image: postgres:16.6
     mem_limit: 128m
