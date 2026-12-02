@@ -33,6 +33,8 @@ PROBE_TIMEOUT = 2.0
 DEFAULT_LIMIT, MAX_LIMIT = 20, 200
 MAX_CELL_CHARS = 2000
 STATUS_TTL, PRODUCTS_TTL = 3.0, 5.0
+UC_TIMEOUT, UC_MAX_PAGES = 3.0, 20
+UC_DEFAULT_URL = "http://unitycatalog:8080/api/2.1/unity-catalog"
 GROUP_ORDER = ["Platform", "Orchestration", "Analytics", "Streaming", "Observability", "Extensions"]
 EXTRA_FIELDS = ("role", "group", "url", "probeUrl", "internalProbe", "note")
 FACT_FIELDS = (("fabric.product", "product"), ("fabric.lane", "lane"), ("fabric.version", "version"), ("fabric.bundle_sha256", "bundleSha256"),
@@ -445,6 +447,125 @@ class Products:
         return item
 
 
+# --------------------------------------------------------------------------- Unity Catalog (Delta)
+
+class UnityError(Exception):
+    pass
+
+
+class UnityUnavailable(UnityError):
+    pass
+
+
+def ms_to_iso(value: Any) -> Optional[str]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        return datetime.datetime.fromtimestamp(value / 1000.0, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def uc_table(raw: Any) -> Optional[dict]:
+    """One Unity Catalog table as the portal shows it; None when the entry has no usable name."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("name"), str):
+        return None
+    catalog, schema, name = (str(raw.get(key) or "") for key in ("catalog_name", "schema_name", "name"))
+    columns = []
+    for column in raw.get("columns") if isinstance(raw.get("columns"), list) else []:
+        if isinstance(column, dict) and isinstance(column.get("name"), str):
+            columns.append({"name": column["name"], "type": str(column.get("type_text") or column.get("type_name") or ""), "nullable": column.get("nullable") is not False})
+    properties = raw.get("properties") if isinstance(raw.get("properties"), dict) else {}
+    return {"fullName": f"{catalog}.{schema}.{name}", "catalog": catalog, "schema": schema, "table": name, "tableType": raw.get("table_type"),
+            "format": raw.get("data_source_format"), "location": raw.get("storage_location"), "columns": columns, "hasColumns": isinstance(raw.get("columns"), list),
+            "createdAt": ms_to_iso(raw.get("created_at")), "updatedAt": ms_to_iso(raw.get("updated_at")), "comment": raw.get("comment"),
+            "properties": {str(key): str(value) for key, value in properties.items()}}
+
+
+class UnityCatalog:
+    """Read-only view of the Unity Catalog REST API: catalogs, schemas and tables with their metadata (never the data files)."""
+
+    def __init__(self, base: str, ttl: float = PRODUCTS_TTL) -> None:
+        self.base, self.ttl = base.rstrip("/"), ttl
+        self._lock = threading.Lock()
+        self._cached: Optional[dict] = None
+        self._at = 0.0
+
+    def get(self) -> dict:
+        with self._lock:
+            if self._cached is not None and time.monotonic() - self._at < self.ttl:
+                return self._cached
+            self._cached = self._collect()
+            self._at = time.monotonic()
+            return self._cached
+
+    def _fetch(self, path: str, params: Dict[str, str], key: str) -> List[Any]:
+        """All pages of one list call. `key` is the array member of the response."""
+        items: List[Any] = []
+        token = ""
+        for _ in range(UC_MAX_PAGES):
+            query = dict(params, **({"page_token": token} if token else {}))
+            url = f"{self.base}{path}" + ("?" + urllib.parse.urlencode(query) if query else "")
+            try:
+                with _OPENER.open(url, timeout=UC_TIMEOUT) as response:
+                    document = json.loads(response.read(8 * 1024 * 1024))
+            except urllib.error.HTTPError as error:
+                error.close()
+                raise UnityError(f"Unity Catalog answered HTTP {error.code} for {path}")
+            except ValueError:
+                raise UnityError(f"Unity Catalog answered something that is not valid JSON for {path}")
+            except (urllib.error.URLError, OSError) as error:
+                raise UnityUnavailable(f"Unity Catalog is unreachable at {self.base} ({error.__class__.__name__})")
+            if not isinstance(document, dict) or not isinstance(document.get(key, []), list):
+                raise UnityError(f"Unity Catalog answered an unexpected document for {path}")
+            items.extend(document.get(key, []))
+            token = document.get("next_page_token") or ""
+            if not token:
+                break
+        return items
+
+    def _collect(self) -> dict:
+        moment = datetime.datetime.now(datetime.timezone.utc).strftime(ISO_NOW)
+        result: Dict[str, Any] = {"state": "ok", "message": None, "generatedAt": moment, "catalogs": [], "tables": []}
+        try:
+            for catalog in self._fetch("/catalogs", {}, "catalogs"):
+                name = catalog.get("name") if isinstance(catalog, dict) else None
+                if not isinstance(name, str):
+                    continue
+                schemas = []
+                for schema in self._fetch("/schemas", {"catalog_name": name}, "schemas"):
+                    schema_name = schema.get("name") if isinstance(schema, dict) else None
+                    if not isinstance(schema_name, str):
+                        continue
+                    schemas.append(schema_name)
+                    for raw in self._fetch("/tables", {"catalog_name": name, "schema_name": schema_name}, "tables"):
+                        table = uc_table(raw)
+                        if table:
+                            result["tables"].append(table)
+                result["catalogs"].append({"name": name, "schemas": schemas})
+            with ThreadPoolExecutor(max_workers=4) as pool:  # a list call may omit columns; ask for the table itself then
+                result["tables"] = list(pool.map(self._complete, result["tables"]))
+        except UnityUnavailable as error:
+            result.update(state="unreachable", message=str(error), catalogs=[], tables=[])
+        except UnityError as error:
+            result.update(state="error", message=str(error), catalogs=[], tables=[])
+        result["tables"].sort(key=lambda item: item["fullName"].lower())
+        return result
+
+    def _complete(self, table: dict) -> dict:
+        if not table.pop("hasColumns"):
+            try:
+                path = "/tables/" + urllib.parse.quote(table["fullName"], safe="")
+                with _OPENER.open(self.base + path, timeout=UC_TIMEOUT) as response:
+                    detail = uc_table(json.loads(response.read(8 * 1024 * 1024)))
+                if detail:
+                    detail.pop("hasColumns", None)
+                    return detail
+            except (urllib.error.URLError, OSError, ValueError):
+                pass
+        return table
+
+
 def table_detail(trino: Trino, schema: str, table: str, limit: int, with_profile: bool, exact: bool, trino_port: int) -> dict:
     _, described = trino.execute("SELECT column_name, data_type FROM iceberg.information_schema.columns "
                                  f"WHERE table_schema = '{schema}' AND table_name = '{table}' ORDER BY ordinal_position")
@@ -469,14 +590,23 @@ def table_detail(trino: Trino, schema: str, table: str, limit: int, with_profile
 # --------------------------------------------------------------------------- HTTP
 
 class Portal:
-    def __init__(self, catalogue: Catalogue, trino_base: str, index: Path = HERE / "index.html") -> None:
+    def __init__(self, catalogue: Catalogue, trino_base: str, index: Path = HERE / "index.html", unity_base: str = UC_DEFAULT_URL) -> None:
         self.catalogue, self.index = catalogue, Path(index)
         self.trino = Trino(trino_base)
         self.products = Products(self.trino)
+        self.unity = UnityCatalog(unity_base)
         self.query_slots = threading.BoundedSemaphore(4)
         self._status_lock = threading.Lock()
         self._status: Dict[str, dict] = {}
         self._status_at = 0.0
+
+    def delta_payload(self) -> dict:
+        """Delta tables from Unity Catalog. Without a `unitycatalog` entry in the catalogue the extension is off, which is said plainly."""
+        document = self.catalogue.load()
+        if document["generated"] and not any(service.get("key") == "unitycatalog" for service in document["services"]):
+            return {"state": "off", "message": "Unity Catalog is not part of this stack (the databricks extension is off).", "catalogs": [], "tables": [],
+                    "generatedAt": datetime.datetime.now(datetime.timezone.utc).strftime(ISO_NOW)}
+        return self.unity.get()
 
     def services_payload(self) -> dict:
         document = self.catalogue.load()
@@ -559,6 +689,8 @@ def make_handler(portal: Portal):
                 self._open(path[len("/open/"):])
             elif path == "/api/products":
                 self._json(200, portal.products.get())
+            elif path == "/api/delta":
+                self._json(200, portal.delta_payload())
             elif path == "/api/table":
                 self._table(query)
             else:
@@ -627,8 +759,9 @@ def make_handler(portal: Portal):
     return Handler
 
 
-def make_server(host: str, port: int, catalogue: Path, extra_dir: Path, trino_base: str, index: Path = HERE / "index.html") -> ThreadingHTTPServer:
-    portal = Portal(Catalogue(catalogue, extra_dir), trino_base, index)
+def make_server(host: str, port: int, catalogue: Path, extra_dir: Path, trino_base: str, index: Path = HERE / "index.html",
+                unity_base: str = UC_DEFAULT_URL) -> ThreadingHTTPServer:
+    portal = Portal(Catalogue(catalogue, extra_dir), trino_base, index, unity_base)
     server = ThreadingHTTPServer((host, port), make_handler(portal))
     server.daemon_threads = True
     server.portal = portal  # type: ignore[attr-defined]
@@ -638,7 +771,7 @@ def make_server(host: str, port: int, catalogue: Path, extra_dir: Path, trino_ba
 def main() -> None:
     server = make_server(os.environ.get("PORTAL_BIND", "0.0.0.0"), int(os.environ.get("PORTAL_PORT", "8080")),
                          Path(os.environ.get("PORTAL_CATALOGUE", "/etc/portal/catalogue.json")), Path(os.environ.get("PORTAL_EXTRA", "/etc/portal/extra")),
-                         os.environ.get("TRINO_URL", "http://trino:8080"))
+                         os.environ.get("TRINO_URL", "http://trino:8080"), unity_base=os.environ.get("UC_URL", UC_DEFAULT_URL))
     print("portal listening on", server.server_address, flush=True)
     server.serve_forever()
 

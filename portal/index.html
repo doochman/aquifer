@@ -167,7 +167,7 @@ details.props summary{cursor:pointer;color:var(--acc);font-size:.84rem;font-weig
       <svg width="34" height="34" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#2563eb"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="url(#g)"/><path d="M8 44q6-5 12 0t12 0 12 0 12 0" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/><path d="M8 52q6-5 12 0t12 0 12 0 12 0" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".6"/></svg>
       <div><h1>AQUIFER portal</h1><small id="project">local data platform</small></div>
     </div>
-    <nav class="jump" aria-label="Page sections"><a href="#products">Data products</a><a href="#platform">Components</a></nav>
+    <nav class="jump" aria-label="Page sections"><a href="#products">Data products</a><a href="#delta">Delta tables</a><a href="#platform">Components</a></nav>
     <span id="health" class="pill" role="status" aria-label="Platform health">Checking components...</span>
     <span class="stamp" id="stamp">Not updated yet</span>
     <button class="btn" id="refresh" type="button" aria-label="Refresh now">Refresh</button>
@@ -179,6 +179,11 @@ details.props summary{cursor:pointer;color:var(--acc);font-size:.84rem;font-weig
   <section id="products" aria-labelledby="h-products">
     <div class="sec-head"><h2 id="h-products">Data products</h2><span class="sub" id="products-sub">Looking in Trino...</span><div class="links" id="data-links"></div></div>
     <div id="products-body"><div class="grid"><div class="card"><div class="skeleton"></div><div class="skeleton"></div></div></div></div>
+  </section>
+
+  <section id="delta" aria-labelledby="h-delta">
+    <div class="sec-head"><h2 id="h-delta">Delta tables</h2><span class="sub" id="delta-sub">Asking Unity Catalog...</span><div class="links" id="delta-links"></div></div>
+    <div id="delta-body"></div>
   </section>
 
   <section id="platform" aria-labelledby="h-platform">
@@ -289,7 +294,7 @@ details.props summary{cursor:pointer;color:var(--acc);font-size:.84rem;font-weig
   function timeSpan(iso) { return h('span', { class: 'rel', 'data-ts': iso || '', title: absolute(iso) }, iso ? relative(iso) : 'never'); }
   function tickTimes() { document.querySelectorAll('.rel').forEach(function (node) { var ts = node.getAttribute('data-ts'); if (ts) node.textContent = relative(ts); }); }
 
-  var state = { services: [], browser: {}, products: null, servicesSig: '', productsSig: '' };
+  var state = { services: [], browser: {}, products: null, servicesSig: '', productsSig: '', delta: null, deltaSig: '' };
 
   /* ---------------------------------------------------------------- platform */
   var STATUS = { up: ['Up', '\u25CF'], down: ['Down', '\u2715'], starting: ['Starting', '\u25D0'], checking: ['Checking', '\u25CB'], unknown: ['Unknown', '?'] };
@@ -475,6 +480,86 @@ details.props summary{cursor:pointer;color:var(--acc);font-size:.84rem;font-weig
     });
   }
 
+  /* ---------------------------------------------------------------- delta (Unity Catalog) */
+  var DELTA_NOTE = 'Delta tables show schema and location only; open them in Spark or delta-rs to read rows.';
+  function deltaCard(table) {
+    var button = h('button', {
+      class: 'pcard', type: 'button',
+      'aria-label': 'Open details for Delta table ' + table.fullName + ', ' + fmt(table.columns.length) + ' columns',
+      onclick: function () { openDeltaDrawer(table, button); }
+    },
+      h('span', { class: 'kicker' }, table.format ? h('span', { class: 'badge dev', title: 'data source format' }, table.format) : null, table.tableType ? h('span', { class: 'where' }, table.tableType.toLowerCase()) : null),
+      h('span', { class: 'name' }, table.table),
+      h('span', { class: 'where mono' }, table.catalog + '.' + table.schema),
+      h('span', { class: 'metrics' }, metric('Columns', fmt(table.columns.length)), metric('Created', timeSpan(table.createdAt)), metric('Updated', timeSpan(table.updatedAt))),
+      table.location ? h('span', { class: 'chips' }, h('span', { class: 'chip', title: table.location }, 'at ', h('b', { class: 'mono' }, table.location.length > 48 ? '\u2026' + table.location.slice(-44) : table.location.replace(/^file:\/\//, '')))) : null,
+      table.comment ? h('span', { class: 'desc' }, table.comment) : null);
+    return button;
+  }
+
+  function renderDelta(data) {
+    state.delta = data;
+    var signature = JSON.stringify([data.state, data.message, data.catalogs, data.tables]), body = $('#delta-body'), sub = $('#delta-sub');
+    var tables = data.tables || [], schemas = 0;
+    (data.catalogs || []).forEach(function (c) { schemas += c.schemas.length; });
+    sub.textContent = data.state === 'ok' ? tables.length + (tables.length === 1 ? ' table' : ' tables') + ' \u00B7 ' + schemas + (schemas === 1 ? ' schema' : ' schemas') + ' \u00B7 Unity Catalog' : 'Unity Catalog';
+    if (signature === state.deltaSig) return;
+    state.deltaSig = signature;
+    clear(body);
+    if (data.state !== 'ok') {
+      body.append(h('p', { class: 'note-line', role: 'status' }, data.message || 'Unity Catalog is not available.'));
+      return;
+    }
+    if (!tables.length) {
+      body.append(h('div', { class: 'empty' }, h('h3', null, 'No Delta tables yet'),
+        h('p', null, 'Unity Catalog answers but holds no tables. Create one from Spark Connect, for example ', h('code', null, 'spark.range(5).write.format("delta").saveAsTable("workspace.default.numbers")'), '.'),
+        h('p', null, DELTA_NOTE)));
+      return;
+    }
+    body.append(h('div', { class: 'grid products', role: 'list', 'aria-label': 'Delta tables' }, tables.map(function (t) { return h('div', { role: 'listitem' }, deltaCard(t)); })),
+      h('p', { class: 'note-line', style: 'margin-top:10px' }, DELTA_NOTE));
+  }
+
+  function refreshDelta() {
+    return api('/api/delta').then(renderDelta, function (error) { renderDelta({ state: 'unreachable', message: 'The portal could not ask Unity Catalog: ' + error.message, catalogs: [], tables: [] }); });
+  }
+
+  function sparkSnippet(table) {
+    return 'from pyspark.sql import SparkSession\n' +
+      'spark = SparkSession.builder.remote("sc://localhost:15002").getOrCreate()\n' +
+      'spark.table("' + table.fullName + '").show()';
+  }
+
+  function openDeltaDrawer(table, from) {
+    opener = from; current = { item: table, limitIndex: 0, detail: null }; requestId++;
+    $('#d-title').textContent = table.fullName;
+    $('#d-sub').textContent = 'Delta table \u00B7 Unity Catalog \u00B7 ' + (table.tableType || 'type unknown').toLowerCase();
+    var linksBox = clear($('#d-links'));
+    var spark = state.services.filter(function (s) { return s.key === 'spark-connect'; })[0];
+    if (spark && spark.url) linksBox.append(h('a', { class: 'btn small', href: spark.url, target: '_blank', rel: 'noopener' }, 'Spark UI \u2197'));
+    drawer.hidden = false; scrim.hidden = false;
+    inertTargets.forEach(function (selector) { var node = $(selector); if (node) node.inert = true; });
+    var rows = [].concat(factRow('Table', table.fullName, true), factRow('Type', table.tableType), factRow('Format', table.format),
+      factRow('Location', table.location, true), factRow('Created', table.createdAt, false, table.createdAt ? h('span', { class: 'dim' }, ' (' + relative(table.createdAt) + ')') : null),
+      factRow('Updated', table.updatedAt, false, table.updatedAt ? h('span', { class: 'dim' }, ' (' + relative(table.updatedAt) + ')') : null), factRow('Comment', table.comment));
+    var props = Object.keys(table.properties).sort();
+    var head = h('tr', null, ['Column', 'Type', 'Nullable'].map(function (label) { return h('th', { scope: 'col' }, label); }));
+    var columnRows = table.columns.map(function (c) { return h('tr', null, h('td', { class: 'mono' }, c.name), h('td', { class: 'mono dim' }, c.type), h('td', null, c.nullable ? 'yes' : 'no')); });
+    var snippet = sparkSnippet(table);
+    clear($('#d-body')).append(
+      h('h3', null, 'Table facts'), h('dl', { class: 'facts' }, rows),
+      props.length ? h('details', { class: 'props' }, h('summary', null, 'Table properties (' + props.length + ')'),
+        h('dl', { class: 'facts', style: 'margin-top:8px' }, [].concat.apply([], props.map(function (k) { return factRow(k, table.properties[k], false); })))) : null,
+      h('h3', null, 'Schema'),
+      columnRows.length ? h('div', { class: 'tablebox' }, h('table', null, h('caption', { class: 'sr' }, 'Columns'), h('thead', null, head), h('tbody', null, columnRows)))
+        : h('p', { class: 'note-line' }, 'Unity Catalog returned no column list for this table.'),
+      h('h3', null, 'Sample rows'), h('p', { class: 'note-line' }, DELTA_NOTE),
+      h('h3', null, 'Copy-paste: Spark Connect'),
+      h('div', { class: 'snip' }, h('div', { class: 'h' }, h('span', null, 'Python (PySpark)'), copyButton(function () { return snippet; }, 'Copy Spark Connect snippet', 'Spark Connect snippet')), h('pre', null, h('code', null, snippet))));
+    $('#d-close').focus();
+    $('#d-body').scrollTop = 0;
+  }
+
   /* ---------------------------------------------------------------- drawer */
   var drawer = $('#drawer'), scrim = $('#scrim'), opener = null, current = null, requestId = 0;
   var inertTargets = ['#top', 'main', 'footer'];
@@ -615,7 +700,7 @@ details.props summary{cursor:pointer;color:var(--acc);font-size:.84rem;font-weig
     if (busy) return Promise.resolve();
     busy = true;
     var button = $('#refresh'); button.disabled = true;
-    var done = Promise.all([refreshServices().catch(function () {}), refreshProducts()]);
+    var done = Promise.all([refreshServices().catch(function () {}), refreshProducts(), refreshDelta()]);
     return done.then(function () { stamp(); tickTimes(); }).then(function () { busy = false; button.disabled = false; });
   }
   $('#refresh').addEventListener('click', function () { state.productsSig = ''; refresh(); });

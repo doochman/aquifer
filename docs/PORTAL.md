@@ -47,6 +47,20 @@ example with PyIceberg (`with table.transaction() as tx: tx.set_properties({"fab
 
 Tables without `fabric.product` (such as the sample `shop` tables) are listed under *Other tables*.
 
+## Delta tables (Unity Catalog)
+
+With the `databricks` extension the portal also lists the **Delta tables** registered in Unity Catalog, in a panel below the
+data products. It reads the catalogue REST API (`http://unitycatalog:8080/api/2.1/unity-catalog`, override with `UC_URL`):
+catalogs, then schemas, then tables, cached for 5 seconds. Each card and its drawer show the full name
+`catalog.schema.table`, MANAGED or EXTERNAL, the data source format, the storage location, the columns (type and nullability),
+created and updated times and any table properties, plus a copy-paste Spark Connect snippet
+(`SparkSession.builder.remote("sc://localhost:15002")`, `spark.table("catalog.schema.table")`).
+
+**Schema and location only.** The portal image has no Delta reader, so there are no sample rows or profile for Delta tables:
+open them in Spark or delta-rs to read data. The panel treats Unity Catalog like an optional service: when the extension is off
+it says so in one line, when Unity Catalog does not answer (or answers something that is not JSON) it says that, and the rest of
+the page is unaffected. `GET /api/delta` returns `{state: ok | off | unreachable | error, message, catalogs, tables}`.
+
 ## Adding components from outside the stack: `portal.d`
 
 Every `portal.d/*.json` file holds a list of components that are merged after the generated ones. The files are local machine

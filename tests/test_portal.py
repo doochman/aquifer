@@ -349,6 +349,129 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.get("/nope")[0], 404)
 
 
+class _FakeUnity(BaseHTTPRequestHandler):
+    """A Unity Catalog REST stand-in: one catalog, two schemas, paged tables; the mode decides how it misbehaves."""
+
+    def log_message(self, *args):
+        pass
+
+    def _reply(self, payload, status=200, raw=None):
+        body = raw if raw is not None else json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        self.server.seen.append(self.path)
+        if self.server.mode == "malformed":
+            return self._reply(None, raw=b"<html>not json")
+        if self.server.mode == "http500":
+            return self._reply({"error": "boom"}, status=500)
+        path, _, query = self.path.partition("?")
+        params = dict(item.split("=", 1) for item in query.split("&") if "=" in item)
+        if path.endswith("/catalogs"):
+            self._reply({"catalogs": [{"name": "workspace", "created_at": 1796244465966}]})
+        elif path.endswith("/schemas"):
+            self._reply({"schemas": [{"name": "default", "catalog_name": "workspace"}, {"name": "demo", "catalog_name": "workspace"}]})
+        elif path.endswith("/tables") and params.get("schema_name") == "demo":
+            if params.get("page_token") == "p2":
+                self._reply({"tables": [{"name": "bare", "catalog_name": "workspace", "schema_name": "demo", "table_type": "EXTERNAL", "data_source_format": "DELTA"}]})
+            else:
+                self._reply({"tables": [{"name": "numbers", "catalog_name": "workspace", "schema_name": "demo", "table_type": "MANAGED", "data_source_format": "DELTA",
+                                         "storage_location": "file:///var/lib/unitycatalog/data/numbers", "created_at": 1796244465966, "updated_at": 1796244475966,
+                                         "comment": "five rows", "properties": {"delta.minReaderVersion": 1},
+                                         "columns": [{"name": "id", "type_text": "bigint", "nullable": False}, {"name": "label", "type_text": "string", "nullable": True}]},
+                                        "garbage", {"no_name": True}],
+                             "next_page_token": "p2"})
+        elif path.endswith("/tables"):
+            self._reply({"tables": []})
+        elif "/tables/workspace.demo.bare" in path:
+            self._reply({"name": "bare", "catalog_name": "workspace", "schema_name": "demo", "table_type": "EXTERNAL", "data_source_format": "DELTA",
+                         "columns": [{"name": "x", "type_text": "int", "nullable": True}]})
+        else:
+            self._reply({}, status=404)
+
+
+class DeltaTests(unittest.TestCase):
+    def start(self, mode="ok", services=None):
+        self.unity = HTTPServer(("127.0.0.1", 0), _FakeUnity)
+        self.unity.seen, self.unity.mode = [], mode
+        threading.Thread(target=self.unity.serve_forever, daemon=True).start()
+        self.addCleanup(self.unity.server_close)
+        self.addCleanup(self.unity.shutdown)
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        root = Path(self.directory.name)
+        (root / "extra").mkdir()
+        listed = [{"key": "trino", "label": "Trino", "group": "Platform"}] + services if services is not None else [{"key": "trino", "label": "Trino", "group": "Platform"},
+                                                                                                                   {"key": "unitycatalog", "label": "Unity Catalog", "group": "Databricks compatibility"}]
+        (root / "portal.json").write_text(json.dumps({"project": "t", "services": listed}))
+        (root / "index.html").write_text("x")
+        self.portal = P.make_server("127.0.0.1", 0, root / "portal.json", root / "extra", "http://127.0.0.1:1", root / "index.html",
+                                    unity_base=f"http://127.0.0.1:{self.unity.server_port}/api/2.1/unity-catalog")
+        threading.Thread(target=self.portal.serve_forever, daemon=True).start()
+        self.addCleanup(self.portal.server_close)
+        self.addCleanup(self.portal.shutdown)
+
+    def delta(self):
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(f"http://127.0.0.1:{self.portal.server_port}/api/delta", timeout=10) as response:
+            return response.status, json.loads(response.read())
+
+    def test_happy_path_lists_tables_with_metadata_and_follows_pages(self):
+        self.start()
+        status, data = self.delta()
+        self.assertEqual((status, data["state"], data["message"]), (200, "ok", None))
+        self.assertEqual(data["catalogs"], [{"name": "workspace", "schemas": ["default", "demo"]}])
+        self.assertEqual([table["fullName"] for table in data["tables"]], ["workspace.demo.bare", "workspace.demo.numbers"])
+        numbers = data["tables"][1]
+        self.assertEqual((numbers["tableType"], numbers["format"], numbers["location"], numbers["comment"]), ("MANAGED", "DELTA", "file:///var/lib/unitycatalog/data/numbers", "five rows"))
+        self.assertEqual(numbers["columns"], [{"name": "id", "type": "bigint", "nullable": False}, {"name": "label", "type": "string", "nullable": True}])
+        self.assertEqual(numbers["properties"], {"delta.minReaderVersion": "1"})  # values are shown as text
+        self.assertTrue(numbers["createdAt"].endswith("Z") and numbers["updatedAt"] > numbers["createdAt"])
+        self.assertEqual(data["tables"][0]["columns"], [{"name": "x", "type": "int", "nullable": True}])  # filled in from the table call
+        self.assertTrue(all(path.startswith("/api/2.1/unity-catalog/") for path in self.unity.seen))
+        before = len(self.unity.seen)
+        self.delta()
+        self.assertEqual(len(self.unity.seen), before)  # cached
+
+    def test_unreachable_unity_catalog_is_one_plain_line(self):
+        self.start()
+        self.unity.shutdown()
+        self.unity.server_close()
+        status, data = self.delta()
+        self.assertEqual((status, data["state"], data["tables"]), (200, "unreachable", []))
+        self.assertIn("Unity Catalog is unreachable", data["message"])
+
+    def test_extension_off_is_reported_without_calling_unity_catalog(self):
+        self.start(services=[])
+        status, data = self.delta()
+        self.assertEqual((status, data["state"], data["tables"]), (200, "off", []))
+        self.assertIn("databricks extension is off", data["message"])
+        self.assertEqual(self.unity.seen, [])
+
+    def test_malformed_and_failing_answers_are_reported(self):
+        self.start("malformed")
+        data = self.delta()[1]
+        self.assertEqual(data["state"], "error")
+        self.assertIn("not valid JSON", data["message"])
+        self.assertEqual(data["tables"], [])
+        self.unity.mode = "http500"
+        self.portal.portal.unity._cached = None
+        data = self.delta()[1]
+        self.assertEqual(data["state"], "error")
+        self.assertIn("HTTP 500", data["message"])
+
+    def test_table_entries_without_usable_names_are_dropped_and_times_are_safe(self):
+        self.assertIsNone(P.uc_table("x"))
+        self.assertIsNone(P.uc_table({"name": 5}))
+        table = P.uc_table({"name": "t", "catalog_name": "c", "schema_name": "s", "created_at": "bad", "columns": "oops", "properties": None})
+        self.assertEqual((table["fullName"], table["createdAt"], table["columns"], table["properties"]), ("c.s.t", None, [], {}))
+        self.assertIsNone(P.ms_to_iso(10 ** 30))
+        self.assertIsNone(P.ms_to_iso(True))
+
+
 class PortalWiringTests(unittest.TestCase):
     """The launcher side: ports, service entries, the generated catalogue and the compose service."""
 
