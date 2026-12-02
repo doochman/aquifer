@@ -23,6 +23,14 @@ checks the extension's prerequisites.
 5. Put anything that is not generic (company names, sibling repositories, external volumes) in the extension, never in
    `compose.yaml`. A unit test fails if the core file reaches outside the directory.
 
+## databricks: Databricks-compatible compute
+
+Spark 4.1 (Databricks Runtime 18 LTS) with Delta Lake, Spark Connect and a Unity Catalog OSS catalog named `workspace`, so Spark
+SQL, PySpark, Structured Streaming and dbt code written here runs on Databricks unchanged. It adds `unitycatalog` and
+`spark-connect` (about 3.5 GB of memory), the command `./lakehouse databricks-check`, and two images built from
+SHA-256-locked jars. Needs nothing outside this folder. What it proves and what differs from Databricks:
+[DATABRICKS.md](DATABRICKS.md).
+
 ## reference: Customer Profile 360 data-product reference
 
 A contract-led deployment of a synthetic *Customer Profile 360* data product from the Telekom data-products repository,

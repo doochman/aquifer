@@ -411,7 +411,7 @@ class HostCompatTests(unittest.TestCase):
 
         with mock.patch.object(L.Stack, "load", return_value=stack), mock.patch.object(L, "require_docker"), mock.patch.object(stack, "compose", side_effect=fake_compose):
             self.assertEqual(L.cmd_lint(mock.Mock()), 0)
-        self.assertEqual(len(seen), 4)
+        self.assertEqual(len(seen), 5)
         self.assertTrue(all("compose.compat.yaml" not in names for names in seen), seen)
 
 

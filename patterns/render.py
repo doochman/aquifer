@@ -14,9 +14,9 @@ PRESETS = {
     "small": {"trino_memory_mb": 3072, "trino_heap_mb": 2048, "trino_cpus": 2, "airflow_scheduler_memory_mb": 3072, "airflow_parallelism": 2},
     "medium": {"trino_memory_mb": 6144, "trino_heap_mb": 4096, "trino_cpus": 4, "airflow_scheduler_memory_mb": 4096, "airflow_parallelism": 4},
 }
-PORTS = {"trino": 8093, "airflow": 8095, "console": 8094, "minio_api": 9000, "minio_console": 9001, "kafka": 19092, "registry": 18081, "showcase": 8200, "prometheus": 8290, "grafana": 8291, "superset": 8280, "flink": 8283, "notebook": 8284, "lakekeeper": 8185, "portal": 8099}
+PORTS = {"trino": 8093, "airflow": 8095, "console": 8094, "minio_api": 9000, "minio_console": 9001, "kafka": 19092, "registry": 18081, "showcase": 8200, "prometheus": 8290, "grafana": 8291, "superset": 8280, "flink": 8283, "notebook": 8284, "lakekeeper": 8185, "portal": 8099, "unitycatalog": 8086, "spark_connect": 15002, "spark_ui": 8285}
 PROFILES = {"observability", "streaming", "analytics", "spark", "notebook"}
-EXTENSIONS = {"reference", "finances", "secure"}
+EXTENSIONS = {"reference", "finances", "secure", "databricks"}
 
 
 def effective(resolved: dict, environment: dict) -> dict:

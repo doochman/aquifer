@@ -64,6 +64,14 @@ class PatternTests(unittest.TestCase):
                     render.resolve({**self.config(), "extensions": invalid})
         with self.assertRaises(ValueError):
             render.effective(resolved, {"LAKEHOUSE_EXTENSIONS": "unknown"})
+    def test_databricks_extension_is_registered_with_its_own_ports(self) -> None:
+        self.assertEqual(render.resolve({**self.config(), "extensions": ["databricks"]})["extensions"], ["databricks"])
+        ports = render.resolve(self.config())["ports"]
+        self.assertEqual((ports["unitycatalog"], ports["spark_connect"], ports["spark_ui"]), (8086, 15002, 8285))
+        self.assertEqual(render.effective(render.resolve(self.config()), {"LAKEHOUSE_EXTENSIONS": "databricks", "HOST_SPARK_UI_PORT": "18285"})["ports"]["spark_ui"], 18285)
+        with self.assertRaises(ValueError):
+            render.effective(render.resolve(self.config()), {"HOST_UNITYCATALOG_PORT": "8093"})
+
     def test_secure_extension_is_registered_with_its_own_port(self) -> None:
         self.assertEqual(render.resolve({**self.config(), "extensions": ["secure"]})["extensions"], ["secure"])
         self.assertEqual(render.resolve(self.config())["ports"]["lakekeeper"], 8185)

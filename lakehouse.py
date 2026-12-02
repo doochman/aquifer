@@ -61,7 +61,8 @@ ORDER_TOPIC = "shop.orders"
 DUCKDB_INIT = "/home/duck/init.sql"
 PORT_LABELS = {"trino": "Trino", "airflow": "Airflow", "console": "Redpanda Console", "minio_api": "MinIO API", "minio_console": "MinIO console",
                "registry": "Schema Registry", "kafka": "Kafka", "superset": "Superset", "prometheus": "Prometheus", "grafana": "Grafana",
-               "showcase": "Showcase", "flink": "Flink", "notebook": "JupyterLab", "lakekeeper": "Lakekeeper (secure catalog)", "portal": "Portal"}
+               "showcase": "Showcase", "flink": "Flink", "notebook": "JupyterLab", "lakekeeper": "Lakekeeper (secure catalog)", "portal": "Portal",
+               "unitycatalog": "Unity Catalog", "spark_connect": "Spark Connect", "spark_ui": "Spark UI"}
 SUPERSET_DASHBOARD = "/superset/dashboard/shop-overview/"
 SUPERSET_STREAMING = "/superset/dashboard/streaming-live/"
 
@@ -468,6 +469,10 @@ SERVICES = [
     Service("showcase", "Customer Profile 360 showcase", "showcase", "/", "/api/health", extension="reference", internal="http://profile-showcase:8088/api/health"),
     Service("lakekeeper", "Lakekeeper (secure Iceberg catalog)", "lakekeeper", "/", "/health", extension="secure",
             note="Vends per-table storage credentials; Trino here only answers queries that carry a signed token", internal="http://lakekeeper:8181/health"),
+    Service("unitycatalog", "Unity Catalog (Databricks-style catalog)", "unitycatalog", "/api/2.1/unity-catalog/catalogs", "/api/2.1/unity-catalog/catalogs", extension="databricks",
+            note="REST API, no UI; authorization is off, so it is loopback only", internal="http://unitycatalog:8080/api/2.1/unity-catalog/catalogs", group="Databricks compatibility"),
+    Service("spark-connect", "Spark UI (Spark 4.1, Delta)", "spark_ui", "/", "/", extension="databricks",
+            note="Spark Connect listens on sc://localhost:15002; no sign-in, loopback only", internal="http://spark-connect:4040/", group="Databricks compatibility"),
 ]
 
 
@@ -1089,6 +1094,8 @@ def run_checks(stack: Stack, strict_ports: bool = True) -> int:
         needed.append("showcase")
     if "secure" in stack.extensions:
         needed.append("lakekeeper")
+    if "databricks" in stack.extensions:
+        needed += ["unitycatalog", "spark_connect", "spark_ui"]
     busy = 0
     for name in needed:
         port = stack.port(name)
@@ -1891,6 +1898,17 @@ def cmd_analytics_check(args) -> int:
     return stack.compose("exec", "-T", "superset", "python", "/app/analytics/verify.py", profiles=ALL_PROFILES, check=False).returncode
 
 
+def cmd_databricks_check(args) -> int:
+    """Acceptance check of the `databricks` extension: Spark over Spark Connect, Unity Catalog names, Delta, MinIO, Kafka."""
+    stack = Stack.load()
+    require_docker(stack)
+    if "databricks" not in stack.extensions:
+        raise LakehouseError("The databricks extension is not enabled. Add 'databricks' to extensions in pattern.yaml (or set LAKEHOUSE_EXTENSIONS=databricks), then run ./lakehouse up.")
+    if "spark-connect" not in stack.running_services():
+        raise LakehouseError("Spark Connect is not running. Start the stack with ./lakehouse up first.")
+    return stack.compose("exec", "-T", "spark-connect", "python3", "/opt/spark/checks/databricks_check.py", check=False).returncode
+
+
 def cmd_spark_check(args) -> int:
     stack = Stack.load()
     require_docker(stack)
@@ -1921,7 +1939,7 @@ def cmd_lint(args) -> int:
     require_docker(stack)
     stack.host_compat = False
     failures = 0
-    for extensions in ([], ["reference"], ["finances"], ["secure"]):
+    for extensions in ([], ["reference"], ["finances"], ["secure"], ["databricks"]):
         stack.effective["extensions"] = extensions
         result = stack.compose("config", "--quiet", profiles=ALL_PROFILES, check=False, capture=True)
         label = "core" + (" + " + ", ".join(extensions) if extensions else "")
@@ -2199,6 +2217,7 @@ def build_parser() -> argparse.ArgumentParser:
     add("analytics-check", cmd_analytics_check, "run every seeded chart through Trino")
     add("observability", cmd_observability, "start Prometheus and Grafana")
     add("spark-check", cmd_spark_check, "bounded Spark structured streaming check")
+    add("databricks-check", cmd_databricks_check, "Spark, Unity Catalog and Delta acceptance check (databricks extension)")
     add("catalog-restore-check", cmd_catalog_restore_check, "restore the Iceberg catalog into an isolated database")
     add("security-check", cmd_security_check, "TLS and password authentication candidate (macOS, Linux, WSL)")
     return parser

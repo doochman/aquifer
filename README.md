@@ -117,6 +117,9 @@ Edge is still a roadmap item; the table above is the source of truth.
 - **No lock-in.** Parquet on S3 with an open table format and a standard SQL engine: your data stays readable by any tool.
 - **Declarative on top.** The optional `reference` extension deploys a data product defined by a FLUID contract with FLUID
   Forge, on exactly this substrate ([docs/EXTENSIONS.md](docs/EXTENSIONS.md)).
+- **Portable to Databricks.** The optional `databricks` extension adds Spark 4.1 (the engine of Databricks Runtime 18 LTS), Delta
+  Lake, Spark Connect and a Unity Catalog catalog named `workspace`, so Spark code written here runs there unchanged
+  ([docs/DATABRICKS.md](docs/DATABRICKS.md)).
 
 This repository is the local development implementation. Production and regulated deployments need the hardening listed in
 [PRODUCTION-READINESS.md](PRODUCTION-READINESS.md): TLS, authentication, authorization, backup and operations.
@@ -488,6 +491,7 @@ Ideas and votes welcome in issues.
 | [docs/PIPELINES.md](docs/PIPELINES.md) | dbt, Flink and DuckDB: how data flows, how to extend it |
 | [docs/PORTAL.md](docs/PORTAL.md) | The portal: every component, login and data product on one page; `portal.d` and the data-product table properties |
 | [docs/EXTENSIONS.md](docs/EXTENSIONS.md) | Optional layers, including the Customer Profile 360 data-product reference |
+| [docs/DATABRICKS.md](docs/DATABRICKS.md) | Databricks-compatible compute: Spark 4.1, Delta, Unity Catalog; what it proves and what differs |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Symptoms and fixes |
 | [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md) | Licenses of the software AQUIFER orchestrates |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to help |
