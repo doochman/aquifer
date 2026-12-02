@@ -25,7 +25,7 @@ jobs:
       - name: Shell scripts
         run: shellcheck -S warning setup.sh lakehouse up.sh flink/submit.sh duckdb/entrypoint.sh security/prepare.sh
       - name: Python syntax
-        run: python -m py_compile lakehouse.py analytics/bootstrap.py analytics/verify.py patterns/render.py airflow/dags/*.py
+        run: python -m py_compile lakehouse.py portal/server.py analytics/bootstrap.py analytics/verify.py patterns/render.py airflow/dags/*.py
       - name: Every pulled image is pinned by digest
         run: ./lakehouse lock-check
       - name: Compose model

@@ -1,0 +1,634 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>AQUIFER portal</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232563eb'/%3E%3Cpath d='M8 44q6-5 12 0t12 0 12 0 12 0M8 52q6-5 12 0t12 0 12 0 12 0' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<script nonce="{{NONCE}}">
+(function () {
+  var saved = null;
+  try { saved = localStorage.getItem('portal-theme'); } catch (e) {}
+  var light = saved ? saved === 'light' : window.matchMedia('(prefers-color-scheme: light)').matches;
+  document.documentElement.setAttribute('data-theme', light ? 'light' : 'dark');
+})();
+</script>
+<style>
+:root{
+  --bg:#0b1017;--panel:#121923;--panel2:#18212d;--line:#283443;--fg:#e8eef5;--mut:#93a1b1;--acc:#5aa9ff;--acc-fg:#06121f;
+  --ok:#3fcf8e;--bad:#ff6b6b;--warn:#f2b84b;--code:#0d141c;--shadow:0 12px 40px rgba(0,0,0,.45);--ring:#8cc4ff;
+}
+:root[data-theme=light]{
+  --bg:#f4f6f9;--panel:#fff;--panel2:#f0f3f7;--line:#d5dce5;--fg:#17202b;--mut:#566475;--acc:#0b5fd0;--acc-fg:#fff;
+  --ok:#0b7a43;--bad:#b3261e;--warn:#8a5a00;--code:#eef2f7;--shadow:0 12px 40px rgba(20,30,50,.18);--ring:#0b5fd0;
+}
+*{box-sizing:border-box}
+html{color-scheme:dark light}
+html[data-theme=light]{color-scheme:light}
+html[data-theme=dark]{color-scheme:dark}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+code,pre,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+a{color:var(--acc)}
+:focus-visible{outline:3px solid var(--ring);outline-offset:2px;border-radius:6px}
+.sr{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.skip{position:absolute;left:12px;top:-60px;background:var(--acc);color:var(--acc-fg);padding:8px 14px;border-radius:8px;z-index:100;text-decoration:none;font-weight:600}
+.skip:focus{top:10px}
+button{font:inherit;color:inherit;cursor:pointer}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--panel2);color:var(--fg);padding:5px 12px;border-radius:8px;text-decoration:none;font-size:.85rem;font-weight:600;line-height:1.4}
+.btn:hover{border-color:var(--acc)}
+.btn.primary{background:var(--acc);border-color:var(--acc);color:var(--acc-fg)}
+.btn.small{padding:2px 9px;font-size:.78rem;font-weight:600}
+.btn[disabled]{opacity:.55;cursor:progress}
+
+header.top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.top-in{max-width:1280px;margin:0 auto;padding:12px 24px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:12px;margin-right:auto}
+.brand h1{margin:0;font-size:1.25rem;letter-spacing:.02em}
+.brand small{display:block;color:var(--mut);font-size:.78rem;margin-top:-2px}
+.pill{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--panel);padding:4px 12px;border-radius:999px;font-size:.88rem;font-weight:600}
+.pill.ok{border-color:color-mix(in srgb,var(--ok) 55%,var(--line));color:var(--ok)}
+.pill.warn{border-color:color-mix(in srgb,var(--warn) 55%,var(--line));color:var(--warn)}
+.pill.bad{border-color:color-mix(in srgb,var(--bad) 55%,var(--line));color:var(--bad)}
+.stamp{color:var(--mut);font-size:.8rem}
+nav.jump{display:flex;gap:4px}
+nav.jump a{padding:4px 10px;border-radius:8px;text-decoration:none;color:var(--fg);font-size:.88rem}
+nav.jump a:hover{background:var(--panel2)}
+
+main{max-width:1280px;margin:0 auto;padding:8px 24px 40px}
+section{margin-top:28px}
+.sec-head{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:12px}
+.sec-head h2{margin:0;font-size:1.15rem}
+.sec-head .sub{color:var(--mut);font-size:.88rem}
+.sec-head .links{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+h3.group{margin:22px 0 10px;font-size:.78rem;letter-spacing:.09em;text-transform:uppercase;color:var(--mut)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:14px}
+.grid.products{grid-template-columns:repeat(auto-fill,minmax(400px,1fr))}
+.grid.tight{grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
+
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.card h4{margin:0;font-size:1rem;line-height:1.3;overflow-wrap:anywhere}
+.card .top{display:flex;gap:10px;align-items:flex-start;justify-content:space-between}
+.card .role{margin:0;color:var(--mut);font-size:.88rem}
+.card .foot{margin-top:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.card .url{color:var(--mut);font-size:.76rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
+.status{display:inline-flex;align-items:center;gap:6px;font-size:.78rem;font-weight:700;border-radius:999px;padding:1px 9px;border:1px solid currentColor;white-space:nowrap}
+.status.up{color:var(--ok)}.status.down{color:var(--bad)}.status.starting,.status.checking{color:var(--warn)}.status.unknown{color:var(--mut)}
+.status .ic{font-size:.7rem;line-height:1}
+.status small{font-weight:500;color:var(--mut);margin-left:2px}
+.creds{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 10px;align-items:center;background:var(--panel2);border-radius:10px;padding:9px 11px}
+.creds dt{color:var(--mut);font-size:.78rem}
+.creds dd{margin:0;display:flex;gap:6px;align-items:center;min-width:0;flex-wrap:wrap}
+.creds code{background:var(--code);padding:1px 7px;border-radius:6px;font-size:.84rem;overflow-wrap:anywhere}
+.creds .note{font-size:.84rem;color:var(--fg);grid-column:1/-1}
+.note-line{margin:0;font-size:.84rem;color:var(--mut)}
+details.conn summary{cursor:pointer;font-size:.84rem;color:var(--acc);font-weight:600;width:max-content}
+details.conn pre{margin:8px 0 0;background:var(--code);border-radius:10px;padding:10px 12px;font-size:.76rem;overflow:auto;max-height:260px;white-space:pre}
+
+.pcard{all:unset;box-sizing:border-box;cursor:pointer;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;min-width:0;transition:border-color .12s,transform .12s}
+.pcard:hover{border-color:var(--acc);transform:translateY(-1px)}
+.pcard:focus-visible{outline:3px solid var(--ring);outline-offset:2px}
+.pcard .kicker{display:flex;gap:8px;align-items:center;min-height:20px}
+.pcard .name,.pcard .where{display:block}
+.pcard .name{font-weight:700;font-size:1.02rem;overflow-wrap:anywhere}
+.pcard .where{color:var(--mut);font-size:.8rem}
+.pcard .chips{display:flex}
+.pcard .metrics{display:grid}
+.pcard .metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.metric{display:block;background:var(--panel2);border-radius:10px;padding:6px 10px;min-width:0}
+.metric b{display:block;font-size:1.05rem;line-height:1.25}
+.metric>span{display:block;color:var(--mut);font-size:.72rem;text-transform:uppercase;letter-spacing:.05em}
+.pcard .desc{display:-webkit-box;color:var(--mut);font-size:.86rem;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{background:var(--code);border:1px solid var(--line);border-radius:6px;padding:0 7px;font-size:.74rem;color:var(--mut)}
+.chip b{color:var(--fg);font-weight:600}
+.badge{border-radius:999px;padding:1px 10px;font-size:.74rem;font-weight:700;border:1px solid currentColor;white-space:nowrap;text-transform:uppercase;letter-spacing:.04em}
+.badge.prod{color:var(--ok)}.badge.test,.badge.stage,.badge.staging,.badge.uat{color:var(--warn)}.badge.dev{color:var(--acc)}.badge.other{color:var(--mut)}
+.pcard.plain{padding:11px 14px;gap:7px}
+.pcard.plain .metrics{grid-template-columns:repeat(3,auto);justify-content:start;gap:18px}
+.pcard.plain .metric{background:none;padding:0}
+.pcard.plain .metric b{font-size:.92rem}
+.warn-line{color:var(--warn);font-size:.8rem;margin:0}
+
+.empty,.alert{border:1px dashed var(--line);border-radius:14px;padding:20px 22px;background:var(--panel)}
+.alert{border-style:solid;border-color:color-mix(in srgb,var(--bad) 60%,var(--line))}
+.empty h3,.alert h3{margin:0 0 6px;font-size:1rem}
+.empty p,.alert p{margin:6px 0;color:var(--mut)}
+.empty code,.alert code,.note-line code{background:var(--code);padding:1px 6px;border-radius:5px;font-size:.84rem}
+.banner{border:1px solid color-mix(in srgb,var(--warn) 60%,var(--line));border-radius:10px;padding:8px 12px;margin:12px 0;font-size:.86rem;color:var(--warn)}
+
+footer{max-width:1280px;margin:0 auto;padding:0 24px 40px;color:var(--mut);font-size:.82rem}
+footer p{margin:4px 0}
+
+#scrim{position:fixed;inset:0;background:rgba(2,6,12,.55);z-index:40}
+#drawer{position:fixed;top:0;right:0;bottom:0;width:min(820px,100vw);background:var(--bg);border-left:1px solid var(--line);box-shadow:var(--shadow);z-index:50;display:flex;flex-direction:column}
+#drawer[hidden],#scrim[hidden]{display:none}
+.d-head{display:flex;gap:12px;align-items:flex-start;padding:16px 20px 10px;border-bottom:1px solid var(--line)}
+.d-head h2{margin:0;font-size:1.2rem;overflow-wrap:anywhere}
+.d-head .sub{margin:2px 0 0;color:var(--mut);font-size:.84rem}
+.d-head .x{margin-left:auto}
+.d-links{display:flex;gap:8px;flex-wrap:wrap;padding:10px 20px 0}
+.d-body{overflow:auto;padding:4px 20px 28px;flex:1}
+.d-body h3{margin:22px 0 8px;font-size:.78rem;letter-spacing:.09em;text-transform:uppercase;color:var(--mut)}
+.facts{margin:0;display:grid;grid-template-columns:minmax(120px,170px) 1fr;gap:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--panel)}
+.facts dt,.facts dd{margin:0;padding:7px 12px;border-bottom:1px solid var(--line)}
+.facts dt{color:var(--mut);font-size:.82rem;background:var(--panel2)}
+.facts dd{display:flex;gap:8px;align-items:flex-start;justify-content:space-between;min-width:0}
+.facts dt:last-of-type,.facts dd:last-of-type{border-bottom:0}
+.facts dd span{overflow-wrap:anywhere;min-width:0}
+.facts .mono{font-size:.8rem}
+.ok-text{color:var(--ok)}.bad-text{color:var(--warn)}
+.tablebox{border:1px solid var(--line);border-radius:12px;overflow:auto;background:var(--panel);max-height:360px}
+.tablebox table{border-collapse:collapse;width:100%;font-size:.82rem}
+.tablebox th,.tablebox td{padding:5px 10px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap;max-width:320px;overflow:hidden;text-overflow:ellipsis}
+.tablebox th{position:sticky;top:0;background:var(--panel2);z-index:1;font-size:.74rem;text-transform:uppercase;letter-spacing:.05em;color:var(--mut)}
+.tablebox td.num{text-align:right;font-variant-numeric:tabular-nums}
+.tablebox td.dim,.dim{color:var(--mut)}
+.tablebox tr:last-child td{border-bottom:0}
+.tablebox td.n{font-style:italic;color:var(--mut)}
+.row-tools{display:flex;gap:12px;align-items:center;margin-top:8px;color:var(--mut);font-size:.82rem}
+.snip{margin:0 0 12px}
+.snip .h{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;font-size:.84rem;font-weight:600}
+.snip pre{margin:0;background:var(--code);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:.78rem;overflow:auto;white-space:pre}
+details.props summary{cursor:pointer;color:var(--acc);font-size:.84rem;font-weight:600;margin-top:10px;width:max-content}
+.skeleton{height:14px;border-radius:6px;background:linear-gradient(90deg,var(--panel2),var(--line),var(--panel2));background-size:200% 100%;animation:sh 1.2s infinite linear;margin:8px 0}
+@keyframes sh{to{background-position:-200% 0}}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:7px 16px;border-radius:999px;font-size:.86rem;font-weight:600;z-index:90;box-shadow:var(--shadow)}
+#toast[hidden]{display:none}
+@media (max-width:640px){.top-in,main,footer{padding-left:14px;padding-right:14px}.grid{grid-template-columns:1fr}.facts{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<a class="skip" href="#products">Skip to data products</a>
+<header class="top" id="top">
+  <div class="top-in">
+    <div class="brand">
+      <svg width="34" height="34" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#2563eb"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="url(#g)"/><path d="M8 44q6-5 12 0t12 0 12 0 12 0" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/><path d="M8 52q6-5 12 0t12 0 12 0 12 0" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".6"/></svg>
+      <div><h1>AQUIFER portal</h1><small id="project">local data platform</small></div>
+    </div>
+    <nav class="jump" aria-label="Page sections"><a href="#products">Data products</a><a href="#platform">Components</a></nav>
+    <span id="health" class="pill" role="status" aria-label="Platform health">Checking components...</span>
+    <span class="stamp" id="stamp">Not updated yet</span>
+    <button class="btn" id="refresh" type="button" aria-label="Refresh now">Refresh</button>
+    <button class="btn" id="theme" type="button" aria-label="Switch between dark and light theme">Theme</button>
+  </div>
+</header>
+
+<main>
+  <section id="products" aria-labelledby="h-products">
+    <div class="sec-head"><h2 id="h-products">Data products</h2><span class="sub" id="products-sub">Looking in Trino...</span><div class="links" id="data-links"></div></div>
+    <div id="products-body"><div class="grid"><div class="card"><div class="skeleton"></div><div class="skeleton"></div></div></div></div>
+  </section>
+
+  <section id="platform" aria-labelledby="h-platform">
+    <div class="sec-head"><h2 id="h-platform">Platform components</h2><span class="sub">Every component of this stack, whether it answers, and how to sign in.</span></div>
+    <div id="warnings"></div>
+    <div id="platform-body"><div class="grid"><div class="card"><div class="skeleton"></div><div class="skeleton"></div></div></div></div>
+  </section>
+</main>
+
+<footer>
+  <p><b>Local development stack.</b> The logins on this page are the local credentials generated into <code>.env</code> by <code>./lakehouse init</code>; they protect nothing beyond this machine and are not for reuse. Passwords are fetched on demand, masked until you press Reveal, and hidden again after 20 seconds.</p>
+  <p>This page is bound to loopback (127.0.0.1) and answers only localhost host names. It is read-only: it can run no SQL you typed and change no data. Status checks come from the portal container (browser checks are marked) and refresh every 10 seconds while this tab is visible.</p>
+</footer>
+
+<div id="scrim" hidden></div>
+<aside id="drawer" role="dialog" aria-modal="true" aria-labelledby="d-title" hidden>
+  <div class="d-head">
+    <div><h2 id="d-title"></h2><p class="sub" id="d-sub"></p></div>
+    <button class="btn x" id="d-close" type="button" aria-label="Close details">Close</button>
+  </div>
+  <div class="d-links" id="d-links"></div>
+  <div class="d-body" id="d-body"></div>
+</aside>
+<div id="toast" role="status" hidden></div>
+<div id="live" class="sr" aria-live="polite"></div>
+
+<script nonce="{{NONCE}}">
+(function () {
+  'use strict';
+  var REFRESH_MS = 10000, REVEAL_MS = 20000, LIMITS = [20, 100, 200];
+
+  function $(selector, root) { return (root || document).querySelector(selector); }
+  function h(tag, attrs) {
+    var element = document.createElement(tag), kids = Array.prototype.slice.call(arguments, 2);
+    Object.keys(attrs || {}).forEach(function (name) {
+      var value = attrs[name];
+      if (value === null || value === undefined || value === false) return;
+      if (name === 'class') element.className = value;
+      else if (name === 'text') element.textContent = value;
+      else if (name.indexOf('on') === 0) element.addEventListener(name.slice(2), value);
+      else element.setAttribute(name, value === true ? '' : value);
+    });
+    (function add(list) {
+      list.forEach(function (kid) {
+        if (Array.isArray(kid)) return add(kid);
+        if (kid === null || kid === undefined || kid === false) return;
+        element.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+      });
+    })(kids);
+    return element;
+  }
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); return node; }
+  function fmt(number) { return typeof number === 'number' ? number.toLocaleString('en') : '-'; }
+  function prettyVersion(value) {
+    if (value === null || value === undefined || value === '') return '';
+    try {
+      var parsed = JSON.parse(value);
+      if (parsed && typeof parsed === 'object') {
+        var keys = Object.keys(parsed);
+        return keys.length === 1 ? String(parsed[keys[0]]) : keys.map(function (k) { return k + ' ' + parsed[k]; }).join(', ');
+      }
+    } catch (e) {}
+    return String(value);
+  }
+  function short(text, length) { return text ? String(text).slice(0, length || 10) : ''; }
+
+  function api(path) {
+    return fetch(path, { headers: { 'X-Portal': '1', 'Accept': 'application/json' }, cache: 'no-store' }).then(function (response) {
+      return response.json().catch(function () { return {}; }).then(function (body) {
+        if (!response.ok) throw new Error(body.error || ('HTTP ' + response.status));
+        return body;
+      });
+    });
+  }
+
+  var liveRegion = $('#live'), toast = $('#toast'), toastTimer = 0;
+  function announce(message) {
+    liveRegion.textContent = '';
+    setTimeout(function () { liveRegion.textContent = message; }, 30);
+    toast.textContent = message; toast.hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { toast.hidden = true; }, 2200);
+  }
+  function copyText(text, what) {
+    function done() { announce((what || 'Value') + ' copied'); }
+    function fallback() {
+      var area = h('textarea', { 'aria-hidden': 'true', readonly: true, style: 'position:fixed;left:-9999px;top:0' });
+      document.body.append(area); area.select();
+      try { document.execCommand('copy'); done(); } catch (e) { announce('Copy failed: select the text and copy it'); }
+      area.remove();
+    }
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, fallback); else fallback();
+  }
+  function copyButton(getText, label, what) {
+    return h('button', { class: 'btn small', type: 'button', 'aria-label': label, onclick: function () { Promise.resolve(getText()).then(function (text) { copyText(text, what); }, function (e) { announce(e.message); }); } }, 'Copy');
+  }
+
+  function relative(iso) {
+    var then = Date.parse(iso);
+    if (!iso || isNaN(then)) return iso || 'unknown';
+    var seconds = Math.max(0, (Date.now() - then) / 1000);
+    if (seconds < 45) return 'just now';
+    if (seconds < 3600) return Math.round(seconds / 60) + ' min ago';
+    if (seconds < 86400) return Math.round(seconds / 3600) + ' h ago';
+    if (seconds < 86400 * 60) return Math.round(seconds / 86400) + ' d ago';
+    return new Date(then).toLocaleDateString('en');
+  }
+  function absolute(iso) { var then = Date.parse(iso); return isNaN(then) ? (iso || '') : new Date(then).toLocaleString('en', { hour12: false }); }
+  function timeSpan(iso) { return h('span', { class: 'rel', 'data-ts': iso || '', title: absolute(iso) }, iso ? relative(iso) : 'never'); }
+  function tickTimes() { document.querySelectorAll('.rel').forEach(function (node) { var ts = node.getAttribute('data-ts'); if (ts) node.textContent = relative(ts); }); }
+
+  var state = { services: [], browser: {}, products: null, servicesSig: '', productsSig: '' };
+
+  /* ---------------------------------------------------------------- platform */
+  var STATUS = { up: ['Up', '\u25CF'], down: ['Down', '\u2715'], starting: ['Starting', '\u25D0'], checking: ['Checking', '\u25CB'], unknown: ['Unknown', '?'] };
+  function statusOf(service) {
+    var health = service.health || {};
+    if (health.status === 'unknown' && health.checkedBy === 'browser') {
+      var seen = state.browser[service.key];
+      return { state: seen || 'checking', by: 'browser', detail: seen ? 'answers in your browser' : 'checking from your browser', version: '' };
+    }
+    return { state: health.status || 'unknown', by: 'portal', detail: health.detail || '', version: health.version || '' };
+  }
+  function paintStatus(node, service) {
+    var info = statusOf(service), meta = STATUS[info.state] || STATUS.unknown;
+    node.className = 'status ' + info.state;
+    node.title = info.detail + (info.by === 'browser' ? ' (checked by your browser)' : '');
+    clear(node).append(h('span', { class: 'ic', 'aria-hidden': 'true' }, meta[1]), meta[0]);
+    if (info.version) node.append(h('small', null, info.version));
+  }
+
+  function credentials(service) {
+    var login = service.login, rows = [];
+    if (!login) return service.note ? h('p', { class: 'note-line' }, service.note) : null;
+    if (login.user) rows.push(h('dt', null, 'User'), h('dd', null, h('code', null, login.user), copyButton(function () { return login.user; }, 'Copy user name for ' + service.label, 'User name')));
+    if (login.hasPassword) {
+      var shown = h('code', { 'aria-label': 'masked' }, '\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022'), timer = 0, visible = false;
+      var reveal = h('button', { class: 'btn small', type: 'button', 'aria-pressed': 'false' }, 'Reveal');
+      var hide = function () { visible = false; clearTimeout(timer); shown.textContent = '\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022'; shown.setAttribute('aria-label', 'masked'); reveal.textContent = 'Reveal'; reveal.setAttribute('aria-pressed', 'false'); reveal.setAttribute('aria-label', name('Reveal')); };
+      var name = function (verb) { return verb + ' ' + login.secretLabel.toLowerCase() + ' for ' + service.label; };
+      reveal.setAttribute('aria-label', name('Reveal'));
+      reveal.addEventListener('click', function () {
+        if (visible) return hide();
+        api('/api/secret/' + encodeURIComponent(service.key)).then(function (body) {
+          visible = true; shown.textContent = body.password; shown.removeAttribute('aria-label');
+          reveal.textContent = 'Hide'; reveal.setAttribute('aria-pressed', 'true'); reveal.setAttribute('aria-label', name('Hide'));
+          clearTimeout(timer); timer = setTimeout(hide, REVEAL_MS);
+          announce(login.secretLabel + ' shown for 20 seconds');
+        }, function (error) { announce(error.message); });
+      });
+      rows.push(h('dt', null, login.secretLabel), h('dd', null, shown, reveal,
+        copyButton(function () { return api('/api/secret/' + encodeURIComponent(service.key)).then(function (body) { return body.password; }); }, 'Copy ' + login.secretLabel.toLowerCase() + ' for ' + service.label + ' without showing it', login.secretLabel)));
+    } else if (login.passwordNote) {
+      rows.push(h('dt', null, 'Password'), h('dd', null, h('span', { class: 'note' }, login.passwordNote)));
+    }
+    var note = service.note ? h('p', { class: 'note-line' }, service.note) : null;
+    return h('div', null, rows.length ? h('dl', { class: 'creds' }, rows) : null, note);
+  }
+
+  var statusNodes = {};
+  function serviceCard(service) {
+    var badge = h('span', { class: 'status unknown' });
+    statusNodes[service.key] = { node: badge, service: service };
+    var open = service.url ? h('a', { class: 'btn primary small', href: service.openVia || service.url, target: '_blank', rel: 'noopener', 'aria-label': 'Open ' + service.label + ' in a new tab' }, 'Open \u2197') : null;
+    var connection = service.connection ? h('details', { class: 'conn' }, h('summary', null, 'Connection'),
+      h('pre', null, service.connection), h('div', { class: 'foot' }, copyButton(function () { return service.connection; }, 'Copy connection strings for ' + service.label, 'Connection strings'))) : null;
+    return h('article', { class: 'card', 'aria-label': service.label },
+      h('div', { class: 'top' }, h('h4', null, service.label), badge),
+      service.role ? h('p', { class: 'role' }, service.role) : null,
+      credentials(service), connection,
+      h('div', { class: 'foot' }, open, service.url ? h('span', { class: 'url', title: service.url }, service.url) : h('span', { class: 'url' }, 'no host address')));
+  }
+
+  function renderServices(data) {
+    state.services = data.services;
+    var signature = JSON.stringify(data.services.map(function (service) { var copy = Object.assign({}, service); delete copy.health; return copy; }));
+    if (signature !== state.servicesSig) {
+      state.servicesSig = signature; statusNodes = {};
+      var body = clear($('#platform-body')), groups = [];
+      data.services.forEach(function (service) { if (groups.indexOf(service.group) < 0) groups.push(service.group); });
+      groups.forEach(function (group) {
+        body.append(h('h3', { class: 'group' }, group), h('div', { class: 'grid' }, data.services.filter(function (s) { return s.group === group; }).map(serviceCard)));
+      });
+      if (!data.services.length) body.append(h('div', { class: 'empty' }, h('h3', null, 'No catalogue yet'), h('p', null, 'Run ./lakehouse up (or ./lakehouse info) to generate .pattern/portal.json.')));
+    }
+    Object.keys(statusNodes).forEach(function (key) { statusNodes[key].service = data.services.filter(function (s) { return s.key === key; })[0]; paintStatus(statusNodes[key].node, statusNodes[key].service); });
+    var warn = clear($('#warnings'));
+    (data.warnings || []).forEach(function (line) { warn.append(h('div', { class: 'banner', role: 'note' }, 'portal.d: ' + line)); });
+    $('#project').textContent = data.project ? 'project ' + data.project : 'local data platform';
+    summary();
+    links();
+  }
+
+  function summary() {
+    var total = state.services.length, up = 0, starting = 0, down = 0;
+    state.services.forEach(function (service) {
+      var s = statusOf(service).state;
+      if (s === 'up') up++; else if (s === 'starting' || s === 'checking') starting++; else if (s === 'down') down++;
+    });
+    var pill = $('#health');
+    pill.className = 'pill ' + (down ? (up ? 'warn' : 'bad') : (starting ? 'warn' : 'ok'));
+    pill.textContent = up + ' of ' + total + ' components up' + (starting ? ' \u00B7 ' + starting + ' starting' : '') + (down ? ' \u00B7 ' + down + ' down' : '');
+  }
+
+  function links() {
+    var wanted = [['trino', 'Trino UI'], ['minio', 'MinIO console'], ['superset', 'Superset']], box = clear($('#data-links'));
+    wanted.forEach(function (pair) {
+      var service = state.services.filter(function (s) { return s.key === pair[0]; })[0];
+      if (service && service.url) box.append(h('a', { class: 'btn small', href: service.openVia || service.url, target: '_blank', rel: 'noopener' }, pair[1] + ' \u2197'));
+    });
+  }
+
+  function browserProbe(service) {
+    var controller = new AbortController(), timer = setTimeout(function () { controller.abort(); }, 3000);
+    return fetch(service.probeUrl, { mode: 'no-cors', cache: 'no-store', signal: controller.signal })
+      .then(function () { state.browser[service.key] = 'up'; }, function () { state.browser[service.key] = 'down'; })
+      .then(function () { clearTimeout(timer); });
+  }
+
+  function refreshServices() {
+    return api('/api/services').then(function (data) {
+      var local = data.services.filter(function (s) { return s.health && s.health.checkedBy === 'browser' && s.probeUrl; });
+      renderServices(data);
+      return Promise.all(local.map(browserProbe)).then(function () {
+        Object.keys(statusNodes).forEach(function (key) { paintStatus(statusNodes[key].node, statusNodes[key].service); });
+        summary();
+      });
+    }, function (error) {
+      var pill = $('#health'); pill.className = 'pill bad'; pill.textContent = 'Portal server unreachable';
+      throw error;
+    });
+  }
+
+  /* ---------------------------------------------------------------- products */
+  function laneBadge(lane) {
+    if (!lane) return null;
+    var key = String(lane).toLowerCase(), known = ['prod', 'test', 'stage', 'staging', 'uat', 'dev'];
+    return h('span', { class: 'badge ' + (known.indexOf(key) >= 0 ? key : 'other'), title: 'lane' }, lane);
+  }
+  function metric(label, value) { return h('span', { class: 'metric' }, h('b', null, value), h('span', null, label)); }
+
+  function productCard(item) {
+    var name = item.isProduct ? item.product : item.table;
+    var chips = [];
+    if (item.bundleSha256) chips.push(h('span', { class: 'chip', title: 'bundle sha256 ' + item.bundleSha256 }, 'bundle ', h('b', { class: 'mono' }, short(item.bundleSha256.replace(/^sha256:/, ''), 8))));
+    if (item.sourceCommit) chips.push(h('span', { class: 'chip', title: 'source commit ' + item.sourceCommit }, 'commit ', h('b', { class: 'mono' }, short(item.sourceCommit, 8))));
+    if (item.codeDigest) chips.push(h('span', { class: 'chip', title: 'code digest ' + item.codeDigest }, 'code ', h('b', { class: 'mono' }, short(item.codeDigest.replace(/^sha256:/, ''), 8))));
+    var button = h('button', {
+      class: 'pcard' + (item.isProduct ? '' : ' plain'), type: 'button',
+      'aria-label': 'Open details for ' + (item.isProduct ? 'data product ' : 'table ') + name + ', ' + (item.rows === null ? 'row count unavailable' : fmt(item.rows) + ' rows'),
+      onclick: function () { openDrawer(item, button); }
+    },
+      h('span', { class: 'kicker' }, laneBadge(item.lane), item.version ? h('span', { class: 'where', title: 'version ' + item.version }, 'v' + prettyVersion(item.version)) : null,
+        item.isProduct ? null : h('span', { class: 'where' }, 'Iceberg table')),
+      h('span', { class: 'name' }, name),
+      h('span', { class: 'where mono' }, item.isProduct ? item.schema + '.' + item.table : item.schema),
+      h('span', { class: 'metrics' }, metric('Rows', fmt(item.rows)), metric('Columns', fmt(item.columns)), metric('Updated', timeSpan(item.lastUpdated))),
+      chips.length ? h('span', { class: 'chips' }, chips) : null,
+      item.description ? h('span', { class: 'desc' }, item.description) : null,
+      item.error ? h('span', { class: 'warn-line' }, 'Could not read: ' + item.error) : null);
+    return button;
+  }
+
+  function renderProducts(data) {
+    state.products = data;
+    var signature = JSON.stringify(data.items) + data.available + data.error;
+    var body = $('#products-body'), sub = $('#products-sub');
+    var products = data.items.filter(function (i) { return i.isProduct; }), others = data.items.filter(function (i) { return !i.isProduct; });
+    sub.textContent = data.available ? products.length + (products.length === 1 ? ' product' : ' products') + ' \u00B7 ' + others.length + (others.length === 1 ? ' other table' : ' other tables') + ' \u00B7 catalogue iceberg' : 'Trino is unreachable';
+    if (signature === state.productsSig) return;
+    state.productsSig = signature;
+    clear(body);
+    if (!data.available) {
+      body.append(h('div', { class: 'alert', role: 'alert' }, h('h3', null, 'Trino is unreachable'),
+        h('p', null, 'The data products live in Trino\'s ', h('code', null, 'iceberg'), ' catalogue, and the portal cannot reach it right now, so the list is empty. The platform section below still works.'),
+        h('p', null, data.error || ''), h('p', null, 'Check ', h('code', null, './lakehouse status'), '; the list refreshes by itself once Trino answers.')));
+      return;
+    }
+    if (!products.length) {
+      body.append(h('div', { class: 'empty' }, h('h3', null, 'No data products yet'),
+        h('p', null, 'A table becomes a data product when its Iceberg table properties include ', h('code', null, 'fabric.product'), '. The delivery line writes that property, together with the lane, version, bundle digest and source commit, each time it deploys a contract into this stack; the product then appears here by itself.'),
+        h('p', null, others.length ? 'Plain tables that already exist are listed below, so you can still look inside them.' : 'The catalogue has no tables yet either. ./lakehouse demo loads a sample shop.')));
+    } else {
+      body.append(h('div', { class: 'grid products', role: 'list', 'aria-label': 'Data products' }, products.map(function (item) { return h('div', { role: 'listitem' }, productCard(item)); })));
+    }
+    if (others.length) {
+      body.append(h('h3', { class: 'group' }, 'Other tables'),
+        h('div', { class: 'grid tight', role: 'list', 'aria-label': 'Other tables' }, others.map(function (item) { return h('div', { role: 'listitem' }, productCard(item)); })));
+    }
+  }
+
+  function refreshProducts() {
+    return api('/api/products').then(renderProducts, function (error) {
+      renderProducts({ available: false, error: error.message, items: [] });
+    });
+  }
+
+  /* ---------------------------------------------------------------- drawer */
+  var drawer = $('#drawer'), scrim = $('#scrim'), opener = null, current = null, requestId = 0;
+  var inertTargets = ['#top', 'main', 'footer'];
+
+  function openDrawer(item, from) {
+    opener = from; current = { item: item, limitIndex: 0, detail: null };
+    var title = item.isProduct ? item.product : item.schema + '.' + item.table;
+    $('#d-title').textContent = title;
+    $('#d-sub').textContent = (item.isProduct ? 'Data product \u00B7 ' : 'Table \u00B7 ') + 'iceberg.' + item.schema + '.' + item.table;
+    var linksBox = clear($('#d-links'));
+    ['trino', 'minio', 'superset'].forEach(function (key) {
+      var service = state.services.filter(function (s) { return s.key === key; })[0];
+      if (service && service.url) linksBox.append(h('a', { class: 'btn small', href: service.openVia || service.url, target: '_blank', rel: 'noopener' }, service.label.split(' (')[0] + ' \u2197'));
+    });
+    drawer.hidden = false; scrim.hidden = false;
+    inertTargets.forEach(function (selector) { var node = $(selector); if (node) node.inert = true; });
+    drawBody();
+    loadDetail(0);
+    $('#d-close').focus();
+    $('#d-body').scrollTop = 0;
+  }
+  function closeDrawer() {
+    if (drawer.hidden) return;
+    drawer.hidden = true; scrim.hidden = true; requestId++;
+    inertTargets.forEach(function (selector) { var node = $(selector); if (node) node.inert = false; });
+    if (opener && document.contains(opener)) opener.focus();
+  }
+
+  function factRow(label, value, copyable, extra) {
+    if (value === null || value === undefined || value === '') return [];
+    return [h('dt', null, label), h('dd', null, h('span', { class: copyable ? 'mono' : '' }, value, extra || null), copyable ? copyButton(function () { return value; }, 'Copy ' + label, label) : null)];
+  }
+
+  function factsBlock(item) {
+    var rows = [];
+    rows.push(factRow('Table', 'iceberg.' + item.schema + '.' + item.table, true));
+    if (item.isProduct) {
+      rows.push(factRow('Product', item.product), factRow('Lane', item.lane), factRow('Version', prettyVersion(item.version), false, item.version !== prettyVersion(item.version) ? h('span', { class: 'dim mono' }, '  ' + item.version) : null));
+      rows.push(factRow('Deployed at', item.deployedAt, false, item.deployedAt ? h('span', { class: 'dim' }, ' (' + relative(item.deployedAt) + ')') : null));
+      rows.push(factRow('Source commit', item.sourceCommit, true), factRow('Bundle SHA-256', item.bundleSha256, true), factRow('Code digest', item.codeDigest, true), factRow('Contract SHA-256', item.contractSha256, true));
+      var declared = item.facts['fabric.rows'];
+      if (declared !== undefined) {
+        var same = item.rows !== null && String(item.rows) === String(declared);
+        rows.push(factRow('Rows (declared)', declared, false, h('span', { class: same ? 'ok-text' : 'bad-text' }, same ? ' \u2713 matches the table' : ' \u2260 table has ' + fmt(item.rows) + ' now')));
+      }
+      rows.push(factRow('Audit', item.facts['fabric.audit']), factRow('Source', item.facts['fabric.source']));
+      var known = ['fabric.product', 'fabric.lane', 'fabric.version', 'fabric.bundle_sha256', 'fabric.code_digest', 'fabric.source_commit', 'fabric.contract_sha256', 'fabric.deployed_at', 'fabric.rows', 'fabric.audit', 'fabric.source'];
+      Object.keys(item.facts).sort().forEach(function (key) { if (known.indexOf(key) < 0) rows.push(factRow(key, item.facts[key], true)); });
+    }
+    rows.push(factRow('Description', item.description));
+    rows.push(factRow('Last snapshot', item.lastUpdated, false, item.lastUpdated ? h('span', { class: 'dim' }, ' (' + relative(item.lastUpdated) + ')') : null));
+    var flat = [].concat.apply([], rows);
+    var props = Object.keys(item.properties || {}).sort();
+    return h('div', null,
+      item.isProduct ? null : h('p', { class: 'note-line' }, 'Not a data product: the table has no ', h('code', null, 'fabric.product'), ' property.'),
+      h('dl', { class: 'facts' }, flat),
+      props.length ? h('details', { class: 'props' }, h('summary', null, 'All table properties (' + props.length + ')'),
+        h('dl', { class: 'facts', style: 'margin-top:8px' }, [].concat.apply([], props.map(function (key) { return factRow(key, item.properties[key], false); })))) : null);
+  }
+
+  function drawBody() {
+    var item = current.item, body = clear($('#d-body'));
+    body.append(h('h3', null, item.isProduct ? 'Release facts' : 'Table facts'), factsBlock(item),
+      h('h3', null, 'Schema'), h('div', { id: 'd-schema' }, h('div', { class: 'skeleton' }), h('div', { class: 'skeleton' })),
+      h('h3', null, 'Sample rows'), h('div', { id: 'd-rows' }, h('div', { class: 'skeleton' }), h('div', { class: 'skeleton' })),
+      h('h3', null, 'Copy-paste queries'), h('div', { id: 'd-snippets' }));
+  }
+
+  function loadDetail(index) {
+    var item = current.item, id = ++requestId, limit = LIMITS[index];
+    var query = '/api/table?schema=' + encodeURIComponent(item.schema) + '&table=' + encodeURIComponent(item.table) + '&limit=' + limit + (index > 0 ? '&profile=0' : '');
+    var more = $('#d-more'); if (more) more.disabled = true;
+    api(query).then(function (detail) {
+      if (id !== requestId) return;
+      current.limitIndex = index;
+      if (index === 0) current.detail = detail; else { detail.profile = current.detail.profile; detail.profileError = current.detail.profileError; current.detail = detail; }
+      drawDetail();
+    }, function (error) {
+      if (id !== requestId) return;
+      ['#d-schema', '#d-rows'].forEach(function (selector) { clear($(selector)).append(h('div', { class: 'alert', role: 'alert' }, h('p', null, error.message))); });
+    });
+  }
+
+  function drawDetail() {
+    var detail = current.detail, profile = detail.profile && detail.profile.columns, total = detail.profile ? detail.profile.rows : current.item.rows;
+    var head = h('tr', null, ['Column', 'Type', 'Nulls', 'Distinct', 'Min', 'Max'].map(function (label) { return h('th', { scope: 'col' }, label); }));
+    var rows = detail.columns.map(function (column) {
+      var p = profile && profile[column.name], dash = h('td', { class: 'dim' }, p ? '-' : '');
+      var nulls = p && p.nulls !== null && p.nulls !== undefined ? h('td', { class: 'num' }, fmt(p.nulls) + (total ? ' (' + (100 * p.nulls / total < 1 && p.nulls ? '<1' : Math.round(100 * p.nulls / total)) + '%)' : '')) : dash.cloneNode(true);
+      var distinct = p && p.distinct !== null && p.distinct !== undefined ? h('td', { class: 'num' }, (detail.profile.exact ? '' : '~') + fmt(p.distinct)) : dash.cloneNode(true);
+      return h('tr', null, h('td', { class: 'mono' }, column.name), h('td', { class: 'mono dim' }, column.type), nulls, distinct,
+        h('td', { class: 'mono', title: p && p.min || '' }, p && p.min !== null && p.min !== undefined ? p.min : (p ? '-' : '')), h('td', { class: 'mono', title: p && p.max || '' }, p && p.max !== null && p.max !== undefined ? p.max : (p ? '-' : '')));
+    });
+    var schemaBox = clear($('#d-schema'));
+    schemaBox.append(h('div', { class: 'tablebox' }, h('table', null, h('caption', { class: 'sr' }, 'Columns and profile'), h('thead', null, head), h('tbody', null, rows))),
+      detail.profileError ? h('p', { class: 'warn-line' }, 'Profile unavailable: ' + detail.profileError) : null,
+      detail.profile ? h('p', { class: 'note-line' }, 'Profile computed with one aggregate query over ' + fmt(detail.profile.rows) + ' rows' + (detail.profile.exact ? '.' : ' (distinct counts are approximate).')) : null);
+
+    var rowsBox = clear($('#d-rows'));
+    var heads = h('tr', null, detail.columns.map(function (column) { return h('th', { scope: 'col' }, column.name); }));
+    var body = detail.rows.map(function (row) {
+      return h('tr', null, row.map(function (cell, i) {
+        var text = cell === null ? 'NULL' : (typeof cell === 'object' ? JSON.stringify(cell) : String(cell));
+        var numeric = typeof cell === 'number';
+        return h('td', { class: (cell === null ? 'n ' : '') + (numeric ? 'num' : 'mono'), title: text.length > 40 ? text : null }, text);
+      }));
+    });
+    var shownCount = detail.rows.length, totalRows = current.item.rows;
+    var canMore = current.limitIndex < LIMITS.length - 1 && (totalRows === null || shownCount < totalRows) && shownCount >= LIMITS[current.limitIndex];
+    rowsBox.append(h('div', { class: 'tablebox' }, h('table', null, h('caption', { class: 'sr' }, 'Sample rows'), h('thead', null, heads), h('tbody', null, body))),
+      h('div', { class: 'row-tools' }, h('span', null, 'Showing ' + fmt(shownCount) + (totalRows !== null ? ' of ' + fmt(totalRows) : '') + ' rows (a sample, not ordered)'),
+        canMore ? h('button', { class: 'btn small', id: 'd-more', type: 'button', onclick: function () { loadDetail(current.limitIndex + 1); } }, 'Load more (up to 200)') : null));
+
+    var snipBox = clear($('#d-snippets'));
+    detail.snippets.forEach(function (snippet) {
+      snipBox.append(h('div', { class: 'snip' }, h('div', { class: 'h' }, h('span', null, snippet.title), copyButton(function () { return snippet.code; }, 'Copy ' + snippet.title + ' snippet', snippet.title)), h('pre', null, h('code', null, snippet.code))));
+    });
+  }
+
+  $('#d-close').addEventListener('click', closeDrawer);
+  scrim.addEventListener('click', closeDrawer);
+  document.addEventListener('keydown', function (event) {
+    if (drawer.hidden) return;
+    if (event.key === 'Escape') { event.preventDefault(); closeDrawer(); return; }
+    if (event.key !== 'Tab') return;
+    var focusable = Array.prototype.slice.call(drawer.querySelectorAll('a[href],button:not([disabled]),summary,[tabindex]:not([tabindex="-1"])')).filter(function (node) { return node.offsetParent !== null; });
+    if (!focusable.length) return;
+    var first = focusable[0], last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    else if (!drawer.contains(document.activeElement)) { event.preventDefault(); first.focus(); }
+  });
+
+  /* ---------------------------------------------------------------- loop */
+  var busy = false;
+  function stamp() { $('#stamp').textContent = 'Updated ' + new Date().toLocaleTimeString('en', { hour12: false }); }
+  function refresh() {
+    if (busy) return Promise.resolve();
+    busy = true;
+    var button = $('#refresh'); button.disabled = true;
+    var done = Promise.all([refreshServices().catch(function () {}), refreshProducts()]);
+    return done.then(function () { stamp(); tickTimes(); }).then(function () { busy = false; button.disabled = false; });
+  }
+  $('#refresh').addEventListener('click', function () { state.productsSig = ''; refresh(); });
+  $('#theme').addEventListener('click', function () {
+    var next = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', next);
+    try { localStorage.setItem('portal-theme', next); } catch (e) {}
+  });
+  setInterval(function () { if (!document.hidden) refresh(); }, REFRESH_MS);
+  setInterval(tickTimes, 20000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(); });
+  refresh();
+})();
+</script>
+</body>
+</html>

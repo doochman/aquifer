@@ -8,3 +8,6 @@ __pycache__/
 .DS_Store
 backups/
 ._*
+
+# Local machine configuration for the portal (see docs/PORTAL.md); only .gitkeep is tracked.
+portal.d/*.json

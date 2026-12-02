@@ -61,7 +61,7 @@ ORDER_TOPIC = "shop.orders"
 DUCKDB_INIT = "/home/duck/init.sql"
 PORT_LABELS = {"trino": "Trino", "airflow": "Airflow", "console": "Redpanda Console", "minio_api": "MinIO API", "minio_console": "MinIO console",
                "registry": "Schema Registry", "kafka": "Kafka", "superset": "Superset", "prometheus": "Prometheus", "grafana": "Grafana",
-               "showcase": "Showcase", "flink": "Flink", "notebook": "JupyterLab", "lakekeeper": "Lakekeeper (secure catalog)"}
+               "showcase": "Showcase", "flink": "Flink", "notebook": "JupyterLab", "lakekeeper": "Lakekeeper (secure catalog)", "portal": "Portal"}
 SUPERSET_DASHBOARD = "/superset/dashboard/shop-overview/"
 SUPERSET_STREAMING = "/superset/dashboard/streaming-live/"
 
@@ -438,30 +438,36 @@ class Trino:
 
 class Service:
     def __init__(self, key: str, label: str, port: str, path: str, probe: str, profile: str = "", extension: str = "",
-                 login: Optional[Tuple[str, str]] = None, note: str = "", probe_port: str = "", token_env: str = ""):
+                 login: Optional[Tuple[str, str]] = None, note: str = "", probe_port: str = "", token_env: str = "", internal: str = "",
+                 group: str = ""):
         self.key, self.label, self.port, self.path, self.probe = key, label, port, path, probe
         self.profile, self.extension, self.login, self.note = profile, extension, login, note
         self.token_env = token_env
+        self.internal = internal  # the probe URL as the portal container sees it, on the compose network
+        self.group = group or ("Extensions" if extension else "Platform")
         self.probe_port = probe_port or port
 
 
 SERVICES = [
+    Service("portal", "Portal (launch page, data products)", "portal", "/", "/healthz", internal="http://portal:8080/healthz"),
     Service("superset", "Superset (charts, dashboards)", "superset", "/", "/health", profile="analytics",
-            login=("SUPERSET_ADMIN_USER", "SUPERSET_ADMIN_PASSWORD")),
+            login=("SUPERSET_ADMIN_USER", "SUPERSET_ADMIN_PASSWORD"), internal="http://superset:8088/health", group="Analytics"),
     Service("airflow", "Airflow (orchestration)", "airflow", "/", "/api/v2/monitor/health",
-            login=("AIRFLOW_ADMIN_USER", "AIRFLOW_ADMIN_PASSWORD")),
-    Service("trino", "Trino (SQL engine)", "trino", "/ui/", "/v1/info", note="UI sign-in: any user name, no password"),
-    Service("console", "Redpanda Console (Kafka)", "console", "/", "/"),
-    Service("flink", "Flink (stream processing)", "flink", "/", "/overview", profile="streaming"),
-    Service("notebook", "JupyterLab (notebooks)", "notebook", "/lab", "/api", profile="notebook", token_env="NOTEBOOK_TOKEN"),
+            login=("AIRFLOW_ADMIN_USER", "AIRFLOW_ADMIN_PASSWORD"), internal="http://airflow-api-server:8080/api/v2/monitor/health", group="Orchestration"),
+    Service("trino", "Trino (SQL engine)", "trino", "/ui/", "/v1/info", note="UI sign-in: any user name, no password", internal="http://trino:8080/v1/info"),
+    Service("console", "Redpanda Console (Kafka)", "console", "/", "/", internal="http://console:8080/", group="Streaming"),
+    Service("flink", "Flink (stream processing)", "flink", "/", "/overview", profile="streaming", internal="http://flink-jobmanager:8081/overview", group="Streaming"),
+    Service("notebook", "JupyterLab (notebooks)", "notebook", "/lab", "/api", profile="notebook", token_env="NOTEBOOK_TOKEN",
+            internal="http://notebook:8888/api", group="Analytics"),
     Service("minio", "MinIO (object storage)", "minio_console", "/", "/minio/health/ready", probe_port="minio_api",
-            login=("MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD")),
-    Service("registry", "Schema Registry", "registry", "/subjects", "/subjects"),
-    Service("grafana", "Grafana (platform dashboards)", "grafana", "/d/local-lakehouse", "/api/health", profile="observability"),
-    Service("prometheus", "Prometheus", "prometheus", "/", "/-/ready", profile="observability"),
-    Service("showcase", "Customer Profile 360 showcase", "showcase", "/", "/api/health", extension="reference"),
+            login=("MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD"), internal="http://minio:9000/minio/health/ready"),
+    Service("registry", "Schema Registry", "registry", "/subjects", "/subjects", internal="http://redpanda:8081/subjects", group="Streaming"),
+    Service("grafana", "Grafana (platform dashboards)", "grafana", "/d/local-lakehouse", "/api/health", profile="observability",
+            internal="http://grafana:3000/api/health", group="Observability"),
+    Service("prometheus", "Prometheus", "prometheus", "/", "/-/ready", profile="observability", internal="http://prometheus:9090/-/ready", group="Observability"),
+    Service("showcase", "Customer Profile 360 showcase", "showcase", "/", "/api/health", extension="reference", internal="http://profile-showcase:8088/api/health"),
     Service("lakekeeper", "Lakekeeper (secure Iceberg catalog)", "lakekeeper", "/", "/health", extension="secure",
-            note="Vends per-table storage credentials; Trino here only answers queries that carry a signed token"),
+            note="Vends per-table storage credentials; Trino here only answers queries that carry a signed token", internal="http://lakekeeper:8181/health"),
 ]
 
 
@@ -496,11 +502,23 @@ class Stack:
             raise LakehouseError(f"Invalid configuration: {error}")
         self.project = self.env.get("COMPOSE_PROJECT_NAME") or DEFAULT_PROJECT
         self.write_prometheus_targets()
+        self.write_portal_catalogue()
+
+    def write_portal_catalogue(self) -> None:
+        """The portal reads this file (it holds the generated logins, so it is owner-only). Rewritten in place: the container bind-mounts the file itself."""
+        GENERATED.mkdir(exist_ok=True)
+        target = GENERATED / "portal.json"
+        with os.fdopen(os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(portal_catalogue(self), indent=2) + "\n")
+        try:
+            os.chmod(str(target), 0o600)
+        except OSError:
+            pass
 
     def write_prometheus_targets(self) -> None:
         """Prometheus reads these files, so only services that should be running are probed and scraped."""
         readiness = ["http://trino:8080/v1/info", "http://minio:9000/minio/health/ready",
-                     "http://airflow-api-server:8080/api/v2/monitor/health", "http://redpanda:8081/subjects"]
+                     "http://airflow-api-server:8080/api/v2/monitor/health", "http://redpanda:8081/subjects", "http://portal:8080/healthz"]
         if "analytics" in self.profiles:
             readiness.append("http://superset:8088/health")
         streaming = "streaming" in self.profiles
@@ -668,18 +686,13 @@ def no_new_privileges_works() -> bool:
     return not (result.returncode != 0 and "operation not permitted" in result.stdout.lower())
 
 
-def sync_host_compat(stack: "Stack") -> Optional[str]:
-    """Write or remove .pattern/compose.compat.yaml, which drops only `no-new-privileges` when the host cannot run it.
-
-    Returns a message when the workaround is active. All other hardening (dropped capabilities, loopback ports, non-root users) stays.
-    """
-    if stack.running_services():
-        return "applied" if compat_file().is_file() else None
-    if compat_file().is_file():
-        compat_file().unlink()
-    if no_new_privileges_works():
-        return None
-    result = stack.compose("config", "--format", "json", profiles=ALL_PROFILES, check=False, capture=True)
+def compat_content(stack: "Stack") -> Optional[str]:
+    """The override that drops `no-new-privileges` from every service that sets it, or None when there is nothing to drop."""
+    previous, stack.host_compat = stack.host_compat, False  # the model as the repository defines it, not as already overridden
+    try:
+        result = stack.compose("config", "--format", "json", profiles=ALL_PROFILES, check=False, capture=True)
+    finally:
+        stack.host_compat = previous
     try:
         services = json.loads(result.stdout)["services"]
     except (ValueError, KeyError, TypeError):
@@ -690,13 +703,33 @@ def sync_host_compat(stack: "Stack") -> Optional[str]:
         if "no-new-privileges:true" in options:
             kept = [o for o in options if o != "no-new-privileges:true"]
             lines += [f"  {name}:", f"    security_opt: !reset {json.dumps(kept)}"]
-    if len(lines) == 2:
+    return "\n".join(lines) + "\n" if len(lines) > 2 else None
+
+
+def sync_host_compat(stack: "Stack") -> Optional[str]:
+    """Write or remove .pattern/compose.compat.yaml, which drops only `no-new-privileges` when the host cannot run it.
+
+    Returns a message when the workaround is active. All other hardening (dropped capabilities, loopback ports, non-root users) stays.
+    """
+    if stack.running_services():
+        if not compat_file().is_file():
+            return None
+        refreshed = compat_content(stack)  # a service added to a running stack (for example the portal) must be covered too
+        if refreshed and refreshed != compat_file().read_text(encoding="utf-8"):
+            compat_file().write_text(refreshed, encoding="utf-8")
+        return "applied"
+    if compat_file().is_file():
+        compat_file().unlink()
+    if no_new_privileges_works():
+        return None
+    content = compat_content(stack)
+    if content is None:
         return None
     if compose_version() < MIN_COMPOSE_RESET:
         raise LakehouseError("This Docker host cannot run containers with no-new-privileges (common with snap-packaged Docker), "
                              "and the workaround needs Docker Compose 2.24.4 or newer. Install Docker Engine from docs.docker.com/engine/install/ubuntu/ instead of the snap.")
     GENERATED.mkdir(exist_ok=True)
-    compat_file().write_text("\n".join(lines) + "\n", encoding="utf-8")
+    compat_file().write_text(content, encoding="utf-8")
     return "written"
 
 
@@ -850,6 +883,7 @@ def print_endpoints(stack: Stack, show_secrets: bool = False) -> None:
 
 
 SERVICE_ROLES = {
+    "portal": "This page's server: every component with its login, and the data products found in Trino.",
     "superset": "Charts and dashboards on your Iceberg tables. Start here: Dashboards > Shop overview.",
     "airflow": "Scheduler. Runs the dbt marts (DAG shop_marts) and the smoke test on a schedule.",
     "trino": "SQL engine. Queries Iceberg tables; catalog iceberg, schema shop.",
@@ -857,6 +891,7 @@ SERVICE_ROLES = {
     "flink": "Stream processing. Job aquifer-orders-to-iceberg writes Kafka events into Iceberg.",
     "notebook": "JupyterLab with Python access to the lakehouse.",
     "minio": "S3-compatible object storage. Holds the Iceberg data and metadata files.",
+    "iceberg-rest": "Iceberg REST catalogue. Knows which tables exist and where their files are; Trino and DuckDB ask it.",
     "registry": "Schema Registry for Kafka message schemas.",
     "grafana": "Platform health dashboards.",
     "prometheus": "Metrics store behind Grafana.",
@@ -1041,7 +1076,7 @@ def run_checks(stack: Stack, strict_ports: bool = True) -> int:
 
     heading("Ports (127.0.0.1)")
     names = PORT_LABELS
-    needed = ["trino", "airflow", "console", "minio_api", "minio_console", "registry", "kafka"]
+    needed = ["trino", "airflow", "console", "minio_api", "minio_console", "registry", "kafka", "portal"]
     if "analytics" in stack.profiles:
         needed.append("superset")
     if "observability" in stack.profiles:
@@ -1100,6 +1135,7 @@ def cmd_up(args) -> int:
         raise LakehouseError(f"Unknown profile(s): {', '.join(unknown)}. Choose from: {', '.join(OPTIONAL_PROFILES)}")
     stack.effective["profiles"] = list(dict.fromkeys(stack.profiles + extra))
     stack.write_prometheus_targets()
+    stack.write_portal_catalogue()
     require_docker(stack)
     started = time.monotonic()
     sync_host_compat(stack)
@@ -1233,6 +1269,46 @@ def connection_guide(stack: Stack, show_secrets: bool = False) -> str:
           CLI          ./lakehouse compose exec redpanda rpk topic list
 
         Inside the Docker network use trino:8080, minio:9000, redpanda:9092, iceberg-rest:8181 (the catalog is not published to the host).""")
+
+
+def connection_sections(stack: Stack) -> Dict[str, str]:
+    """connection_guide() split by topic (trino, minio, kafka); secrets stay placeholders."""
+    topics = (("Trino", "trino"), ("Object storage", "minio"), ("Kafka", "kafka"))
+    sections: Dict[str, str] = {}
+    for block in connection_guide(stack).split("\n\n"):
+        for prefix, topic in topics:
+            if block.startswith(prefix):
+                sections[topic] = block
+    return sections
+
+
+PORTAL_CONNECTIONS = {"trino": "trino", "minio": "minio", "console": "kafka"}
+
+
+def portal_catalogue(stack: Stack) -> dict:
+    """What the portal shows: one entry per active service, with the host URL to open, probes, role, group and login."""
+    logins = {record["service"]: record for record in login_records(stack)}
+    sections = connection_sections(stack)
+    services = []
+    for service in stack.active_services():
+        if service.key == "portal":
+            continue
+        entry = {"key": service.key, "label": service.label, "role": SERVICE_ROLES.get(service.key, ""), "group": service.group,
+                 "url": stack.url(service, token=True), "probeUrl": stack.probe_url(service), "internalProbe": service.internal,
+                 "note": service.note, "login": None}
+        record = logins.get(service.key)
+        if record:
+            entry["login"] = {"user": "" if service.token_env else record["user"], "password": record["password"]}
+            if service.token_env:
+                entry["login"]["secretLabel"] = "Token"
+        if service.key in PORTAL_CONNECTIONS:
+            entry["connection"] = sections.get(PORTAL_CONNECTIONS[service.key], "")
+        services.append(entry)
+        if service.key == "trino" and "secure" not in stack.extensions:
+            services.append({"key": "iceberg-rest", "label": "Iceberg REST catalogue", "group": "Platform", "role": SERVICE_ROLES["iceberg-rest"],
+                             "url": "", "probeUrl": "", "internalProbe": "http://iceberg-rest:8181/v1/config", "login": None,
+                             "note": "Not published to the host; reachable inside the Docker network at iceberg-rest:8181"})
+    return {"version": 1, "project": stack.project, "trinoPort": stack.port("trino"), "services": services}
 
 
 def cmd_connect(args) -> int:

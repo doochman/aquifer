@@ -216,6 +216,14 @@ how the pieces connect: [docs/PIPELINES.md](docs/PIPELINES.md).
   <br><sub>Order events travelling Kafka, Flink and Iceberg, charted in Superset (<code>./lakehouse stream</code> adds more).</sub>
 </p>
 
+## The portal
+
+`./lakehouse up` also starts the **portal**, one page at <http://localhost:8099/> (`./lakehouse open portal`). It shows whether each
+component answers, opens it, hands you its login (masked until you press Reveal) and, most usefully, lists the **data products**
+in the `iceberg` catalogue with their row counts, schema, per-column profile, sample rows and release facts. It is read-only,
+bound to loopback and written with the Python standard library only. Add components that live outside this stack with
+`portal.d/*.json`. Details, the `portal.d` format and the table-property convention for data products: [docs/PORTAL.md](docs/PORTAL.md).
+
 ## Recipes
 
 <details>
@@ -478,6 +486,7 @@ Ideas and votes welcome in issues.
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Services, data flow, security posture |
 | [docs/DEMO.md](docs/DEMO.md) | The sample shop and how to build on it |
 | [docs/PIPELINES.md](docs/PIPELINES.md) | dbt, Flink and DuckDB: how data flows, how to extend it |
+| [docs/PORTAL.md](docs/PORTAL.md) | The portal: every component, login and data product on one page; `portal.d` and the data-product table properties |
 | [docs/EXTENSIONS.md](docs/EXTENSIONS.md) | Optional layers, including the Customer Profile 360 data-product reference |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Symptoms and fixes |
 | [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md) | Licenses of the software AQUIFER orchestrates |

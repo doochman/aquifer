@@ -66,7 +66,8 @@ and generates `.pattern/` (git-ignored). Design notes: [patterns/README.md](../p
 | `LAKEHOUSE_EXTENSIONS` | from `pattern.yaml` | Comma separated extensions |
 
 Default ports (moved automatically by `init` when taken): Trino 8093, Airflow 8095, Redpanda Console 8094, MinIO API 9000,
-MinIO console 9001, Schema Registry 18081, Kafka 19092, Superset 8280, Flink 8283, Notebook 8284, Prometheus 8290, Grafana 8291.
+MinIO console 9001, Schema Registry 18081, Kafka 19092, Superset 8280, Flink 8283, Notebook 8284, Prometheus 8290, Grafana 8291,
+Portal 8099 (`HOST_PORTAL_PORT`).
 
 Passwords are generated once. Changing one in `.env` later does not rotate data that already exists in a volume (for example
 the Airflow login stored in its metadata); `./lakehouse reset` gives a clean start. `./lakehouse init --force` writes a
