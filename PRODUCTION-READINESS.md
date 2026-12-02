@@ -125,7 +125,8 @@ status:
   upstream fixes. SeaweedFS (Apache-2.0, actively maintained) is the candidate replacement; whether it supports what AQUIFER and its users rely on
   (versioning, Object Lock, conditional writes, vended STS credentials) has **not** been tested here. Do not treat MinIO as the storage root of trust
   for anything that outlives a laptop session until that is decided.
-- **The `reference` extension is built on FLUID Forge 0.18.1**, and has not been re-run against current Forge releases (0.43.x at the time of writing).
+- **The `reference` extension image pins FLUID Forge 0.43.1** (latest on 2026-12-02; it was 0.18.1 when its acceptance was recorded). Installability under
+  Airflow's constraints was checked; the extension itself has not been re-run against 0.43.1 (see docs/EXTENSIONS.md).
 
 ## Release Gates
 

@@ -26,10 +26,12 @@ checks the extension's prerequisites.
 ## reference: Customer Profile 360 data-product reference
 
 A contract-led deployment of a synthetic *Customer Profile 360* data product from the Telekom data-products repository,
-built with FLUID Forge 0.18.1 and a dedicated Jenkins job. It is not needed for anything else in this project.
+built with FLUID Forge (0.18.1 when verified; see Currency below) and a dedicated Jenkins job. It is not needed for anything else in this project.
 
-> **Currency.** Forge 0.18.1 is many releases behind (0.43.x at the time of writing). The extension has not been re-run against a current
-> Forge, so treat its acceptance results as historical until it is.
+> **Currency.** The image now installs FLUID Forge **0.43.1** (the latest release on 2 December 2026); it was 0.18.1 when the acceptance
+> results below were recorded. Only *installability* was checked (`pip install --dry-run` under Airflow 3.3.2's constraints resolves). The
+> extension has not been run against 0.43.1: its sibling repositories and Jenkins volume were not available, so treat the results below as
+> historical until `./lakehouse pattern-check` is re-run.
 
 What it adds:
 

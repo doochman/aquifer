@@ -27,7 +27,7 @@ ARG PYTHON_VERSION
 
 RUN pip install --no-cache-dir \
         --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSION}/constraints-${PYTHON_VERSION}.txt" \
-        "data-product-forge[local]==0.18.1"
+        "data-product-forge[local]==0.43.1"
 
 COPY --from=guards --chown=airflow:root pyproject.toml /tmp/customer-profile-guards/pyproject.toml
 COPY --from=guards --chown=airflow:root scripts/source_evidence.py /tmp/customer-profile-guards/scripts/source_evidence.py
