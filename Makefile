@@ -2,7 +2,7 @@
 # Windows: use lakehouse.cmd directly (no make needed).
 .DEFAULT_GOAL := help
 
-.PHONY: help quickstart up down status demo sql duckdb dbt stream flink notebook backup logs check reset doctor lint test
+.PHONY: help quickstart up down status demo sql duckdb dbt stream flink notebook backup logs check reset doctor lint lock-check test
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-12s %s\n", $$1, $$2}'
@@ -57,6 +57,9 @@ reset: ## Delete all data (asks first)
 
 lint: ## Validate the compose model
 	./lakehouse lint
+
+lock-check: ## Every pulled image is pinned by digest in images.lock (no Docker needed)
+	./lakehouse lock-check
 
 test: ## Unit tests (no Docker needed)
 	./lakehouse test

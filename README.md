@@ -113,6 +113,7 @@ Edge is still a roadmap item; the table above is the source of truth.
   or source-available and runs from images you can mirror into your own registry.
 - **Offline-capable.** After the images are pulled the stack needs no internet. For air-gapped sites build or pull the images
   once, `docker save` them, `docker load` them inside, and start with `./lakehouse up --no-build`.
+- **Pinned by digest.** Every pulled image is recorded in `images.lock` with its registry digest; `./lakehouse lock-check` (and CI) fail on an unlocked image.
 - **No lock-in.** Parquet on S3 with an open table format and a standard SQL engine: your data stays readable by any tool.
 - **Declarative on top.** The optional `reference` extension deploys a data product defined by a FLUID contract with FLUID
   Forge, on exactly this substrate ([docs/EXTENSIONS.md](docs/EXTENSIONS.md)).

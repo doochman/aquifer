@@ -113,6 +113,20 @@ status:
 - dbt connects to Trino as an unauthenticated user over HTTP; its tests are data-quality checks, not governance controls.
 - DuckDB receives the object-store keys in a generated start-up file inside its container (mode 600).
 
+## Supply Chain
+
+- **Pulled images are pinned by digest.** `images.lock` records the registry digest of every image the stack pulls (compose files and
+  Dockerfile bases). `./lakehouse lock-check` fails when an image is used but not locked (it runs in CI and in the unit tests);
+  `./lakehouse lock-check --local` also compares the images pulled on this machine with the lock and reports drift;
+  `./lakehouse lock-write` refreshes the lock after a deliberate tag bump. Compose files still name tags: the lock detects a moved tag, it does not
+  force the pull. Images built here (`aquifer-*`) are not covered.
+- **MinIO is archived upstream.** On 2 December 2026 the public GitHub API reported `minio/minio` as archived (licence AGPL-3.0, last push
+  2026-04-24, last release `RELEASE.2025-10-15T17-29-55Z`). This stack pins `RELEASE.2025-04-22T22-12-26Z`, which still runs but will receive no
+  upstream fixes. SeaweedFS (Apache-2.0, actively maintained) is the candidate replacement; whether it supports what AQUIFER and its users rely on
+  (versioning, Object Lock, conditional writes, vended STS credentials) has **not** been tested here. Do not treat MinIO as the storage root of trust
+  for anything that outlives a laptop session until that is decided.
+- **The `reference` extension is built on FLUID Forge 0.18.1**, and has not been re-run against current Forge releases (0.43.x at the time of writing).
+
 ## Release Gates
 
 | Gate | Required Evidence | Current State |

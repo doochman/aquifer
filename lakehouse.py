@@ -45,7 +45,11 @@ BANNER = r"""
 """
 ALL_PROFILES = ("analytics", "observability", "streaming", "spark", "notebook", "recovery", "security-validation", "legacy-catalog")
 OPTIONAL_PROFILES = ("analytics", "observability", "streaming", "spark", "notebook")
-COMPAT_FILE = GENERATED / "compose.compat.yaml"
+def compat_file() -> Path:
+    """The generated host-compat override. Resolved at call time so a moved GENERATED directory (tests, sandboxes) is honoured."""
+    return GENERATED / "compose.compat.yaml"
+
+
 MIN_COMPOSE_RESET = (2, 24, 4)
 MIN_COMPOSE = (2, 20)
 MIN_COMPOSE_REFERENCE = (2, 23)
@@ -469,6 +473,9 @@ class Stack:
         self.resolved: dict = {}
         self.effective: dict = {}
         self.project = DEFAULT_PROJECT
+        # Layer the generated host-compat override (see sync_host_compat). `lint` turns this off: it checks the repository's
+        # compose models, and the override names the services of whichever extension set is live on this host.
+        self.host_compat = True
 
     # -- configuration ------------------------------------------------------------------
     @classmethod
@@ -531,8 +538,8 @@ class Stack:
         files = [ROOT / "compose.yaml"]
         files += [ROOT / f"compose.{name}.yaml" for name in self.extensions]
         files.append(GENERATED / "compose.yaml")
-        if COMPAT_FILE.is_file():
-            files.append(COMPAT_FILE)
+        if self.host_compat and compat_file().is_file():
+            files.append(compat_file())
         return files
 
     def compose_prefix(self, profiles: Iterable[str] = ()) -> List[str]:
@@ -667,9 +674,9 @@ def sync_host_compat(stack: "Stack") -> Optional[str]:
     Returns a message when the workaround is active. All other hardening (dropped capabilities, loopback ports, non-root users) stays.
     """
     if stack.running_services():
-        return "applied" if COMPAT_FILE.is_file() else None
-    if COMPAT_FILE.is_file():
-        COMPAT_FILE.unlink()
+        return "applied" if compat_file().is_file() else None
+    if compat_file().is_file():
+        compat_file().unlink()
     if no_new_privileges_works():
         return None
     result = stack.compose("config", "--format", "json", profiles=ALL_PROFILES, check=False, capture=True)
@@ -689,7 +696,7 @@ def sync_host_compat(stack: "Stack") -> Optional[str]:
         raise LakehouseError("This Docker host cannot run containers with no-new-privileges (common with snap-packaged Docker), "
                              "and the workaround needs Docker Compose 2.24.4 or newer. Install Docker Engine from docs.docker.com/engine/install/ubuntu/ instead of the snap.")
     GENERATED.mkdir(exist_ok=True)
-    COMPAT_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    compat_file().write_text("\n".join(lines) + "\n", encoding="utf-8")
     return "written"
 
 
@@ -988,7 +995,7 @@ def run_checks(stack: Stack, strict_ports: bool = True) -> int:
                 record("ok", f"Docker memory {memory:.1f} GB, {info.get('NCPU', '?')} CPUs")
 
     heading("Configuration")
-    if info and (sync_host_compat(stack) or COMPAT_FILE.is_file()):
+    if info and (sync_host_compat(stack) or compat_file().is_file()):
         record("warn", "This host cannot run 'no-new-privileges' (typical for snap Docker with AppArmor)",
                "AQUIFER disables only that option on this machine (.pattern/compose.compat.yaml); other hardening stays. Docker Engine from docs.docker.com/engine/install/ubuntu is the cleaner fix.")
     record("ok", f"Preset {stack.effective['preset']}, profiles {stack.profiles or 'none'}, extensions {stack.extensions or 'none'}")
@@ -1836,6 +1843,7 @@ def cmd_lint(args) -> int:
     """Validate the compose model for every extension and profile combination (used by CI)."""
     stack = Stack.load()
     require_docker(stack)
+    stack.host_compat = False
     failures = 0
     for extensions in ([], ["reference"], ["finances"], ["secure"]):
         stack.effective["extensions"] = extensions
@@ -1847,6 +1855,123 @@ def cmd_lint(args) -> int:
             bad(f"compose model invalid: {label}\n{result.stdout}")
             failures += 1
     return 1 if failures else 0
+
+
+IMAGE_LOCK = "images.lock"
+LOCAL_IMAGE_PREFIX = "aquifer-"  # images this repository builds itself; everything else is pulled and must be locked
+
+
+def external_image_refs(root: Path) -> Dict[str, str]:
+    """Every pulled image the repository depends on, as {reference: where it is used}.
+
+    Reads `image:` lines of compose*.yaml and the `FROM` lines of */Dockerfile (resolving their `ARG` defaults).
+    Images built here (aquifer-*) and Dockerfile build stages are not pulled, so they are not listed.
+    """
+    refs: Dict[str, str] = {}
+    for compose in sorted(root.glob("compose*.yaml")):
+        for number, line in enumerate(compose.read_text(encoding="utf-8").splitlines(), 1):
+            found = re.match(r"\s*image:\s*['\"]?([^\s'\"#]+)", line)
+            if found and not found.group(1).startswith(LOCAL_IMAGE_PREFIX):
+                refs.setdefault(found.group(1), f"{compose.name}:{number}")
+    for dockerfile in sorted(root.glob("*/Dockerfile")):
+        args: Dict[str, str] = {}
+        stages: set = set()
+        for number, line in enumerate(dockerfile.read_text(encoding="utf-8").splitlines(), 1):
+            arg = re.match(r"\s*ARG\s+(\w+)=(\S+)", line)
+            if arg:
+                args.setdefault(arg.group(1), arg.group(2))
+            frm = re.match(r"\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", line, re.IGNORECASE)
+            if frm:
+                ref = re.sub(r"\$\{(\w+)\}", lambda m: args.get(m.group(1), m.group(0)), frm.group(1))
+                if ref not in stages:
+                    refs.setdefault(ref, f"{dockerfile.parent.name}/Dockerfile:{number}")
+                if frm.group(2):
+                    stages.add(frm.group(2))
+    return refs
+
+
+def read_image_lock(root: Path) -> Dict[str, str]:
+    """Parse images.lock: one `<reference> <sha256 digest>` per line; `#` starts a comment."""
+    path = root / IMAGE_LOCK
+    if not path.is_file():
+        return {}
+    lock: Dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        parts = line.split("#", 1)[0].split()
+        if len(parts) == 2 and re.fullmatch(r"sha256:[0-9a-f]{64}", parts[1]):
+            lock[parts[0]] = parts[1]
+    return lock
+
+
+def local_image_digest(ref: str) -> Optional[str]:
+    """The registry digest of `ref` as pulled on this machine, or None when it is not present."""
+    result = subprocess.run(["docker", "image", "inspect", "--format", "{{json .RepoDigests}}", ref],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True)
+    if result.returncode != 0:
+        return None
+    name = ref.rsplit(":", 1)[0] if ":" in ref.rsplit("/", 1)[-1] else ref
+    for digest in json.loads(result.stdout or "[]") or []:
+        repo, _, value = digest.partition("@")
+        if repo in (name, "docker.io/" + name, "docker.io/library/" + name) or repo.endswith("/" + name):
+            return value
+    return None
+
+
+def remote_image_digest(ref: str) -> Optional[str]:
+    result = subprocess.run(["docker", "buildx", "imagetools", "inspect", ref, "--format", "{{.Manifest.Digest}}"],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True)
+    value = result.stdout.strip()
+    return value if result.returncode == 0 and re.fullmatch(r"sha256:[0-9a-f]{64}", value) else None
+
+
+def cmd_lock_check(args) -> int:
+    """Every pulled image must be in images.lock with a digest. With --local, images present here must also match it."""
+    refs, lock = external_image_refs(ROOT), read_image_lock(ROOT)
+    failures = 0
+    for ref, where in sorted(refs.items()):
+        if ref not in lock:
+            bad(f"not in {IMAGE_LOCK}: {ref} ({where}). Run ./lakehouse lock-write and review the diff.")
+            failures += 1
+    for ref in sorted(set(lock) - set(refs)):
+        warn(f"{IMAGE_LOCK} lists {ref}, which nothing uses any more")
+    compared = 0
+    if getattr(args, "local", False):
+        for ref, digest in sorted(lock.items()):
+            if ref not in refs:
+                continue
+            here = local_image_digest(ref)
+            if here is None:
+                warn(f"not pulled on this machine, so not compared: {ref}")
+                continue
+            compared += 1
+            if here != digest:
+                bad(f"drift: {ref} is {here[:19]}... here but the lock says {digest[:19]}...")
+                failures += 1
+    if not failures:
+        ok(f"{len(refs)} pulled images, all locked by digest" + (f"; {compared} present here and matching" if getattr(args, "local", False) else ""))
+    return 1 if failures else 0
+
+
+def cmd_lock_write(args) -> int:
+    """Record the digest of every pulled image: the local image when present, else the registry's (needs a network)."""
+    refs, old = external_image_refs(ROOT), read_image_lock(ROOT)
+    lines = ["# Pulled images by digest. Generated by `./lakehouse lock-write`; check with `./lakehouse lock-check [--local]`.",
+             "# A tag can move; a digest cannot. Review the diff before committing, and bump compose tags deliberately."]
+    failures = 0
+    for ref in sorted(refs):
+        digest = local_image_digest(ref) or remote_image_digest(ref)
+        if digest is None:
+            bad(f"cannot resolve a digest for {ref} ({refs[ref]}): pull it, or check the network")
+            failures += 1
+            continue
+        if ref in old and old[ref] != digest:
+            warn(f"changed: {ref}")
+        lines.append(f"{ref} {digest}")
+    if failures:
+        return 1
+    (ROOT / IMAGE_LOCK).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    ok(f"wrote {IMAGE_LOCK}: {len(refs)} images")
+    return 0
 
 
 def cmd_catalog_restore_check(args) -> int:
@@ -1896,7 +2021,7 @@ def cmd_security_check(args) -> int:
     try:
         stack.compose("up", "--detach", "--no-deps", "--wait", "--wait-timeout", "150", "trino-secure", profiles=["security-validation"])
         subprocess.run(["docker", "run", "--rm", "--network", f"{stack.project}_default", "--user", f"{os.getuid()}:0", "--cap-drop", "ALL",
-                        *([] if COMPAT_FILE.is_file() else ["--security-opt", "no-new-privileges:true"]), "--env", "PYTHONUSERBASE=/home/airflow/.local", "--entrypoint", "python",
+                        *([] if compat_file().is_file() else ["--security-opt", "no-new-privileges:true"]), "--env", "PYTHONUSERBASE=/home/airflow/.local", "--entrypoint", "python",
                         "-v", f"{credentials}/ca.crt:/credentials/ca.crt:ro",
                         "-v", f"{credentials}/customer-profile-reference.password:/credentials/customer-profile-reference.password:ro",
                         "-v", f"{credentials}/showcase.password:/credentials/showcase.password:ro",
@@ -1990,6 +2115,8 @@ def build_parser() -> argparse.ArgumentParser:
     compose = add("compose", cmd_compose, "run any docker compose command with this project's files")
     compose.add_argument("args", nargs=argparse.REMAINDER)
     add("lint", cmd_lint, "validate the compose model for all extension combinations")
+    add("lock-check", cmd_lock_check, "every pulled image is pinned by digest in images.lock").add_argument("--local", action="store_true", help="also compare with the images pulled on this machine")
+    add("lock-write", cmd_lock_write, "record the digest of every pulled image in images.lock")
     add("pattern", cmd_pattern, "print the effective non-secret configuration")
     add("pattern-check", cmd_pattern_check, "FLUID acceptance example (reference extension)")
     add("analytics", cmd_analytics, "start only Superset")

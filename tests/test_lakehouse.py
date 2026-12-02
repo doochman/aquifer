@@ -376,6 +376,93 @@ class StackTests(unittest.TestCase):
         self.assertNotIn("{{", page)
 
 
+class HostCompatTests(unittest.TestCase):
+    """The generated host-compat override belongs to the host, not to the repository's compose model."""
+
+    sandbox = StackTests.sandbox
+
+    def _stack(self, root):
+        (root / ".env").write_text("COMPOSE_PROJECT_NAME=demo\n")
+        with mock.patch.dict("os.environ", {}, clear=False):
+            for name in ("COMPOSE_PROFILES", "LAKEHOUSE_EXTENSIONS", "COMPOSE_PROJECT_NAME"):
+                L.os.environ.pop(name, None)
+            return L.Stack.load(auto_init=False)
+
+    def test_compat_file_follows_the_generated_directory(self):
+        # Regression: the path was fixed at import, so a sandbox saw the live checkout's override (and failed on any host that has one).
+        root = self.sandbox()
+        stack = self._stack(root)
+        self.assertNotIn("compose.compat.yaml", [path.name for path in stack.compose_files()])
+        (L.GENERATED).mkdir(exist_ok=True)
+        (L.GENERATED / "compose.compat.yaml").write_text("services: {}\n")
+        self.assertEqual(stack.compose_files()[-1], L.GENERATED / "compose.compat.yaml")
+
+    def test_lint_validates_models_without_the_host_override(self):
+        # Regression: the override names the live extension set's services (lakekeeper) and broke every other combination.
+        root = self.sandbox()
+        stack = self._stack(root)
+        L.GENERATED.mkdir(exist_ok=True)
+        (L.GENERATED / "compose.compat.yaml").write_text("services: {}\n")
+        seen = []
+
+        def fake_compose(*args, **kwargs):
+            seen.append([path.name for path in stack.compose_files()])
+            return mock.Mock(returncode=0, stdout="")
+
+        with mock.patch.object(L.Stack, "load", return_value=stack), mock.patch.object(L, "require_docker"), mock.patch.object(stack, "compose", side_effect=fake_compose):
+            self.assertEqual(L.cmd_lint(mock.Mock()), 0)
+        self.assertEqual(len(seen), 4)
+        self.assertTrue(all("compose.compat.yaml" not in names for names in seen), seen)
+
+
+class ImageLockTests(unittest.TestCase):
+    DIGEST = "sha256:" + "a" * 64
+
+    def tree(self, compose="", dockerfile=""):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        (root / "compose.yaml").write_text(compose)
+        (root / "app").mkdir()
+        (root / "app" / "Dockerfile").write_text(dockerfile)
+        return root
+
+    def test_collects_pulled_images_and_skips_local_builds_and_stages(self):
+        root = self.tree(
+            compose="services:\n  a:\n    image: postgres:16.6\n  b:\n    image: aquifer-airflow:3.3.2\n  c:\n    # image: commented:1\n    image: \"minio/minio:RELEASE.X\"\n",
+            dockerfile="ARG V=3.3.2\nARG P=3.11\nFROM apache/airflow:${V}-python${P} AS base\nFROM base AS extra\nFROM python:3.12-slim\n")
+        refs = L.external_image_refs(root)
+        self.assertEqual(sorted(refs), ["apache/airflow:3.3.2-python3.11", "minio/minio:RELEASE.X", "postgres:16.6", "python:3.12-slim"])
+        self.assertEqual(refs["postgres:16.6"], "compose.yaml:3")
+
+    def test_lock_parsing_ignores_comments_and_malformed_lines(self):
+        root = self.tree()
+        (root / "images.lock").write_text(f"# header\npostgres:16.6 {self.DIGEST}  # note\nbad-digest sha256:123\nonly-one-field\n")
+        self.assertEqual(L.read_image_lock(root), {"postgres:16.6": self.DIGEST})
+
+    def test_check_fails_for_an_unlocked_image_and_passes_once_locked(self):
+        root = self.tree(compose="services:\n  a:\n    image: postgres:16.6\n")
+        args = mock.Mock(local=False)
+        with mock.patch.object(L, "ROOT", root):
+            self.assertEqual(L.cmd_lock_check(args), 1)
+            (root / "images.lock").write_text(f"postgres:16.6 {self.DIGEST}\n")
+            self.assertEqual(L.cmd_lock_check(args), 0)
+
+    def test_check_local_reports_drift(self):
+        root = self.tree(compose="services:\n  a:\n    image: postgres:16.6\n")
+        (root / "images.lock").write_text(f"postgres:16.6 {self.DIGEST}\n")
+        with mock.patch.object(L, "ROOT", root), mock.patch.object(L, "local_image_digest", return_value="sha256:" + "b" * 64):
+            self.assertEqual(L.cmd_lock_check(mock.Mock(local=True)), 1)
+        with mock.patch.object(L, "ROOT", root), mock.patch.object(L, "local_image_digest", return_value=self.DIGEST):
+            self.assertEqual(L.cmd_lock_check(mock.Mock(local=True)), 0)
+
+    def test_every_image_this_repository_pulls_is_locked(self):
+        # The gate itself: adding an image to a compose file or Dockerfile without running `./lakehouse lock-write` fails here.
+        repo = Path(L.__file__).resolve().parent
+        missing = sorted(set(L.external_image_refs(repo)) - set(L.read_image_lock(repo)))
+        self.assertEqual(missing, [], "run ./lakehouse lock-write and review images.lock")
+
+
 class ComposeModelTests(unittest.TestCase):
     """Static guards that keep the core stack standalone."""
 

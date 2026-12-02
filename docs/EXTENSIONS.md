@@ -28,6 +28,9 @@ checks the extension's prerequisites.
 A contract-led deployment of a synthetic *Customer Profile 360* data product from the Telekom data-products repository,
 built with FLUID Forge 0.18.1 and a dedicated Jenkins job. It is not needed for anything else in this project.
 
+> **Currency.** Forge 0.18.1 is many releases behind (0.43.x at the time of writing). The extension has not been re-run against a current
+> Forge, so treat its acceptance results as historical until it is.
+
 What it adds:
 
 - the `reference` build target of the Airflow image (FLUID Forge, the profile guards package),

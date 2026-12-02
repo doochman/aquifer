@@ -17,7 +17,7 @@ stack for others or build a product on it.
 | dbt-core, dbt-trino | Transformations inside the Airflow image | Apache-2.0 |
 | PostgreSQL | Metadata store | PostgreSQL License |
 | Prometheus, blackbox exporter | Optional monitoring | Apache-2.0 |
-| MinIO | S3-compatible object storage | GNU AGPL-3.0 |
+| MinIO | S3-compatible object storage (**upstream archived**, see PRODUCTION-READINESS.md "Supply chain") | GNU AGPL-3.0 |
 | Grafana OSS | Optional dashboards | GNU AGPL-3.0 |
 | Redpanda, Redpanda Console | Kafka-compatible broker and UI | Redpanda Community License / Business Source License (free for non-competing use; read the terms) |
 | JupyterLab, pandas, NumPy, matplotlib | Optional notebook profile | BSD-3-Clause / PSF-style (matplotlib) |
