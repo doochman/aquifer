@@ -389,6 +389,36 @@ services:
       - iceberg-rest
     restart: unless-stopped
 
+  # Launch page: every component with its login, and the data products found in Trino. Read-only; see docs/PORTAL.md.
+  # It starts without Trino (the data section then says so), and it only ever reads the catalogue ./lakehouse writes.
+  portal:
+    image: python:3.12-slim
+    command: ["python", "/app/server.py"]
+    mem_limit: 128m
+    read_only: true
+    # Runs as your user id so it can read the owner-only catalogue (.pattern/portal.json holds the generated logins).
+    user: "${NOTEBOOK_UID:-1000}"
+    tmpfs:
+      - /tmp
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    logging: *stack-logging
+    environment:
+      TRINO_URL: http://trino:8080
+      PYTHONDONTWRITEBYTECODE: "1"
+    ports:
+      - "127.0.0.1:${HOST_PORTAL_PORT:-8099}:8080"
+    volumes:
+      - ./portal:/app:ro
+      - ./.pattern/portal.json:/etc/portal/catalogue.json:ro
+      - ./portal.d:/etc/portal/extra:ro
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
+
   notebook:
     build:
       context: ./notebook

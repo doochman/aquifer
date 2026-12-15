@@ -23,10 +23,23 @@ checks the extension's prerequisites.
 5. Put anything that is not generic (company names, sibling repositories, external volumes) in the extension, never in
    `compose.yaml`. A unit test fails if the core file reaches outside the directory.
 
+## databricks: Databricks-compatible compute
+
+Spark 4.1 (Databricks Runtime 18 LTS) with Delta Lake, Spark Connect and a Unity Catalog OSS catalog named `workspace`, so Spark
+SQL, PySpark, Structured Streaming and dbt code written here runs on Databricks unchanged. It adds `unitycatalog` and
+`spark-connect` (about 3.5 GB of memory), the command `./lakehouse databricks-check`, and two images built from
+SHA-256-locked jars. Needs nothing outside this folder. What it proves and what differs from Databricks:
+[DATABRICKS.md](DATABRICKS.md).
+
 ## reference: Customer Profile 360 data-product reference
 
 A contract-led deployment of a synthetic *Customer Profile 360* data product from the Telekom data-products repository,
-built with FLUID Forge 0.18.1 and a dedicated Jenkins job. It is not needed for anything else in this project.
+built with FLUID Forge (0.18.1 when verified; see Currency below) and a dedicated Jenkins job. It is not needed for anything else in this project.
+
+> **Currency.** The image now installs FLUID Forge **0.43.1** (the latest release on 2 December 2026); it was 0.18.1 when the acceptance
+> results below were recorded. Only *installability* was checked (`pip install --dry-run` under Airflow 3.3.2's constraints resolves). The
+> extension has not been run against 0.43.1: its sibling repositories and Jenkins volume were not available, so treat the results below as
+> historical until `./lakehouse pattern-check` is re-run.
 
 What it adds:
 
@@ -82,6 +95,32 @@ Trino reloads the product's access rules every second. They deny undeclared read
 consumer conditions; other tables stay open. User headers are not authenticated, and cloud or regional privacy policies are
 not fully modelled. Airflow and the showcase read the atomic `current` release pointer; Jenkins keeps previous clean releases
 with file hashes and build provenance. The showcase cannot write the profile table.
+
+## finances: personal finance data products
+
+Mounts the finances project read-only into the Airflow containers (`/opt/finances`) and its `aquifer/airflow` folder as a DAG
+folder, which adds the DAG `finance_data_products`: land the raw files, then `dbt build` bronze, silver and gold and run the
+reconciliation tests, all against Trino. Nothing else in the stack changes.
+
+```sh
+# pattern.yaml: extensions: [finances]     (project at ../../04-PERSONAL/finances, or FINANCES_DIR in .env)
+./lakehouse doctor
+./lakehouse up
+```
+
+## secure: a catalog that vends per-table credentials, and a policy-enforcing Trino
+
+Replaces the unauthenticated catalog and the open Trino with Lakekeeper (short-lived credentials scoped to one table) and
+an access-control plugin that refuses any query without a signed capability token. Nothing in the data path holds a storage
+key. Needs a policy pack (`SECURE_ACCESS_CONTROL`, `SECURE_PLUGIN_DIR`, `SECURE_RUN_DIR` in `.env`) and turns the
+unauthenticated profiles (analytics, streaming, notebook, spark) off. Full description, the interface it offers and the
+honest list of what is not done: [SECURE-PROFILE.md](SECURE-PROFILE.md).
+
+```sh
+# .env
+LAKEHOUSE_EXTENSIONS=secure
+COMPOSE_PROFILES=
+```
 
 ### Upgrading from earlier versions of this stack
 

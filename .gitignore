@@ -7,3 +7,7 @@ __pycache__/
 .venv/
 .DS_Store
 backups/
+._*
+
+# Local machine configuration for the portal (see docs/PORTAL.md); only .gitkeep is tracked.
+portal.d/*.json

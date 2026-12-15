@@ -113,9 +113,13 @@ Edge is still a roadmap item; the table above is the source of truth.
   or source-available and runs from images you can mirror into your own registry.
 - **Offline-capable.** After the images are pulled the stack needs no internet. For air-gapped sites build or pull the images
   once, `docker save` them, `docker load` them inside, and start with `./lakehouse up --no-build`.
+- **Pinned by digest.** Every pulled image is recorded in `images.lock` with its registry digest; `./lakehouse lock-check` (and CI) fail on an unlocked image.
 - **No lock-in.** Parquet on S3 with an open table format and a standard SQL engine: your data stays readable by any tool.
 - **Declarative on top.** The optional `reference` extension deploys a data product defined by a FLUID contract with FLUID
   Forge, on exactly this substrate ([docs/EXTENSIONS.md](docs/EXTENSIONS.md)).
+- **Portable to Databricks.** The optional `databricks` extension adds Spark 4.1 (the engine of Databricks Runtime 18 LTS), Delta
+  Lake, Spark Connect and a Unity Catalog catalog named `workspace`, so Spark code written here runs there unchanged
+  ([docs/DATABRICKS.md](docs/DATABRICKS.md)).
 
 This repository is the local development implementation. Production and regulated deployments need the hardening listed in
 [PRODUCTION-READINESS.md](PRODUCTION-READINESS.md): TLS, authentication, authorization, backup and operations.
@@ -214,6 +218,14 @@ how the pieces connect: [docs/PIPELINES.md](docs/PIPELINES.md).
   <img src="docs/assets/streaming.png" alt="The streaming dashboard: order events from Kafka, landed in Iceberg by Flink" width="80%">
   <br><sub>Order events travelling Kafka, Flink and Iceberg, charted in Superset (<code>./lakehouse stream</code> adds more).</sub>
 </p>
+
+## The portal
+
+`./lakehouse up` also starts the **portal**, one page at <http://localhost:8099/> (`./lakehouse open portal`). It shows whether each
+component answers, opens it, hands you its login (masked until you press Reveal) and, most usefully, lists the **data products**
+in the `iceberg` catalogue with their row counts, schema, per-column profile, sample rows and release facts. It is read-only,
+bound to loopback and written with the Python standard library only. Add components that live outside this stack with
+`portal.d/*.json`. Details, the `portal.d` format and the table-property convention for data products: [docs/PORTAL.md](docs/PORTAL.md).
 
 ## Recipes
 
@@ -477,7 +489,9 @@ Ideas and votes welcome in issues.
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Services, data flow, security posture |
 | [docs/DEMO.md](docs/DEMO.md) | The sample shop and how to build on it |
 | [docs/PIPELINES.md](docs/PIPELINES.md) | dbt, Flink and DuckDB: how data flows, how to extend it |
+| [docs/PORTAL.md](docs/PORTAL.md) | The portal: every component, login and data product on one page; `portal.d` and the data-product table properties |
 | [docs/EXTENSIONS.md](docs/EXTENSIONS.md) | Optional layers, including the Customer Profile 360 data-product reference |
+| [docs/DATABRICKS.md](docs/DATABRICKS.md) | Databricks-compatible compute: Spark 4.1, Delta, Unity Catalog; what it proves and what differs |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Symptoms and fixes |
 | [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md) | Licenses of the software AQUIFER orchestrates |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to help |

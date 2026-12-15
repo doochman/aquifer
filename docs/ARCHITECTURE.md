@@ -22,6 +22,7 @@ transformation standard. Apache Superset, MinIO and PostgreSQL complete the loca
 | `prometheus`, `blackbox`, `grafana` | official | Optional monitoring: readiness probes and Flink job metrics | 8290, 8291 |
 | `spark` | Apache Spark 3.5.3 | Optional bounded Spark streaming check (`spark` profile) | none |
 | `notebook` | local build of JupyterLab 4.3.5 | Optional notebooks with pandas, PyIceberg and DuckDB wired to the catalog, Trino and MinIO (`notebook` profile) | 8284 |
+| `portal` | python:3.12-slim, standard library only | Launch page: every component with its login and status, and the data products found in Trino ([PORTAL.md](PORTAL.md)) | 8099 |
 
 All host ports bind to `127.0.0.1` and can be changed in `.env`.
 

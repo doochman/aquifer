@@ -10,8 +10,8 @@ preset: small
 profiles:
   - analytics
   - streaming
-# Extra compose layers: reference (Customer Profile 360 data-products reference, see docs/EXTENSIONS.md).
-extensions: []
+# Extra compose layers: reference (Customer Profile 360), finances (personal finance data products). See docs/EXTENSIONS.md.
+extensions: [finances]
 # Ports and secrets in .env take precedence over these generated defaults.
 ports: {}
 resources: {}

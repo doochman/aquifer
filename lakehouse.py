@@ -43,8 +43,14 @@ BANNER = r"""
   / ___ \ | |_| || |_| | | | |  _|  | |___ |  _ <
  /_/   \_\ \__\_\ \___/ |___||_|    |_____||_| \_\
 """
-ALL_PROFILES = ("analytics", "observability", "streaming", "spark", "notebook", "recovery", "security-validation")
+ALL_PROFILES = ("analytics", "observability", "streaming", "spark", "notebook", "recovery", "security-validation", "legacy-catalog")
 OPTIONAL_PROFILES = ("analytics", "observability", "streaming", "spark", "notebook")
+def compat_file() -> Path:
+    """The generated host-compat override. Resolved at call time so a moved GENERATED directory (tests, sandboxes) is honoured."""
+    return GENERATED / "compose.compat.yaml"
+
+
+MIN_COMPOSE_RESET = (2, 24, 4)
 MIN_COMPOSE = (2, 20)
 MIN_COMPOSE_REFERENCE = (2, 23)
 MIN_DOCKER_MEMORY_GB = {"small": 7.0, "medium": 14.0}
@@ -55,7 +61,8 @@ ORDER_TOPIC = "shop.orders"
 DUCKDB_INIT = "/home/duck/init.sql"
 PORT_LABELS = {"trino": "Trino", "airflow": "Airflow", "console": "Redpanda Console", "minio_api": "MinIO API", "minio_console": "MinIO console",
                "registry": "Schema Registry", "kafka": "Kafka", "superset": "Superset", "prometheus": "Prometheus", "grafana": "Grafana",
-               "showcase": "Showcase", "flink": "Flink", "notebook": "JupyterLab"}
+               "showcase": "Showcase", "flink": "Flink", "notebook": "JupyterLab", "lakekeeper": "Lakekeeper (secure catalog)", "portal": "Portal",
+               "unitycatalog": "Unity Catalog", "spark_connect": "Spark Connect", "spark_ui": "Spark UI"}
 SUPERSET_DASHBOARD = "/superset/dashboard/shop-overview/"
 SUPERSET_STREAMING = "/superset/dashboard/streaming-live/"
 
@@ -432,28 +439,40 @@ class Trino:
 
 class Service:
     def __init__(self, key: str, label: str, port: str, path: str, probe: str, profile: str = "", extension: str = "",
-                 login: Optional[Tuple[str, str]] = None, note: str = "", probe_port: str = "", token_env: str = ""):
+                 login: Optional[Tuple[str, str]] = None, note: str = "", probe_port: str = "", token_env: str = "", internal: str = "",
+                 group: str = ""):
         self.key, self.label, self.port, self.path, self.probe = key, label, port, path, probe
         self.profile, self.extension, self.login, self.note = profile, extension, login, note
         self.token_env = token_env
+        self.internal = internal  # the probe URL as the portal container sees it, on the compose network
+        self.group = group or ("Extensions" if extension else "Platform")
         self.probe_port = probe_port or port
 
 
 SERVICES = [
+    Service("portal", "Portal (launch page, data products)", "portal", "/", "/healthz", internal="http://portal:8080/healthz"),
     Service("superset", "Superset (charts, dashboards)", "superset", "/", "/health", profile="analytics",
-            login=("SUPERSET_ADMIN_USER", "SUPERSET_ADMIN_PASSWORD")),
+            login=("SUPERSET_ADMIN_USER", "SUPERSET_ADMIN_PASSWORD"), internal="http://superset:8088/health", group="Analytics"),
     Service("airflow", "Airflow (orchestration)", "airflow", "/", "/api/v2/monitor/health",
-            login=("AIRFLOW_ADMIN_USER", "AIRFLOW_ADMIN_PASSWORD")),
-    Service("trino", "Trino (SQL engine)", "trino", "/ui/", "/v1/info", note="UI sign-in: any user name, no password"),
-    Service("console", "Redpanda Console (Kafka)", "console", "/", "/"),
-    Service("flink", "Flink (stream processing)", "flink", "/", "/overview", profile="streaming"),
-    Service("notebook", "JupyterLab (notebooks)", "notebook", "/lab", "/api", profile="notebook", token_env="NOTEBOOK_TOKEN"),
+            login=("AIRFLOW_ADMIN_USER", "AIRFLOW_ADMIN_PASSWORD"), internal="http://airflow-api-server:8080/api/v2/monitor/health", group="Orchestration"),
+    Service("trino", "Trino (SQL engine)", "trino", "/ui/", "/v1/info", note="UI sign-in: any user name, no password", internal="http://trino:8080/v1/info"),
+    Service("console", "Redpanda Console (Kafka)", "console", "/", "/", internal="http://console:8080/", group="Streaming"),
+    Service("flink", "Flink (stream processing)", "flink", "/", "/overview", profile="streaming", internal="http://flink-jobmanager:8081/overview", group="Streaming"),
+    Service("notebook", "JupyterLab (notebooks)", "notebook", "/lab", "/api", profile="notebook", token_env="NOTEBOOK_TOKEN",
+            internal="http://notebook:8888/api", group="Analytics"),
     Service("minio", "MinIO (object storage)", "minio_console", "/", "/minio/health/ready", probe_port="minio_api",
-            login=("MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD")),
-    Service("registry", "Schema Registry", "registry", "/subjects", "/subjects"),
-    Service("grafana", "Grafana (platform dashboards)", "grafana", "/d/local-lakehouse", "/api/health", profile="observability"),
-    Service("prometheus", "Prometheus", "prometheus", "/", "/-/ready", profile="observability"),
-    Service("showcase", "Customer Profile 360 showcase", "showcase", "/", "/api/health", extension="reference"),
+            login=("MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD"), internal="http://minio:9000/minio/health/ready"),
+    Service("registry", "Schema Registry", "registry", "/subjects", "/subjects", internal="http://redpanda:8081/subjects", group="Streaming"),
+    Service("grafana", "Grafana (platform dashboards)", "grafana", "/d/local-lakehouse", "/api/health", profile="observability",
+            internal="http://grafana:3000/api/health", group="Observability"),
+    Service("prometheus", "Prometheus", "prometheus", "/", "/-/ready", profile="observability", internal="http://prometheus:9090/-/ready", group="Observability"),
+    Service("showcase", "Customer Profile 360 showcase", "showcase", "/", "/api/health", extension="reference", internal="http://profile-showcase:8088/api/health"),
+    Service("lakekeeper", "Lakekeeper (secure Iceberg catalog)", "lakekeeper", "/", "/health", extension="secure",
+            note="Vends per-table storage credentials; Trino here only answers queries that carry a signed token", internal="http://lakekeeper:8181/health"),
+    Service("unitycatalog", "Unity Catalog (Databricks-style catalog)", "unitycatalog", "/api/2.1/unity-catalog/catalogs", "/api/2.1/unity-catalog/catalogs", extension="databricks",
+            note="REST API, no UI; authorization is off, so it is loopback only", internal="http://unitycatalog:8080/api/2.1/unity-catalog/catalogs", group="Databricks compatibility"),
+    Service("spark-connect", "Spark UI (Spark 4.1, Delta)", "spark_ui", "/", "/", extension="databricks",
+            note="Spark Connect listens on sc://localhost:15002; no sign-in, loopback only", internal="http://spark-connect:4040/", group="Databricks compatibility"),
 ]
 
 
@@ -465,6 +484,9 @@ class Stack:
         self.resolved: dict = {}
         self.effective: dict = {}
         self.project = DEFAULT_PROJECT
+        # Layer the generated host-compat override (see sync_host_compat). `lint` turns this off: it checks the repository's
+        # compose models, and the override names the services of whichever extension set is live on this host.
+        self.host_compat = True
 
     # -- configuration ------------------------------------------------------------------
     @classmethod
@@ -485,11 +507,23 @@ class Stack:
             raise LakehouseError(f"Invalid configuration: {error}")
         self.project = self.env.get("COMPOSE_PROJECT_NAME") or DEFAULT_PROJECT
         self.write_prometheus_targets()
+        self.write_portal_catalogue()
+
+    def write_portal_catalogue(self) -> None:
+        """The portal reads this file (it holds the generated logins, so it is owner-only). Rewritten in place: the container bind-mounts the file itself."""
+        GENERATED.mkdir(exist_ok=True)
+        target = GENERATED / "portal.json"
+        with os.fdopen(os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(portal_catalogue(self), indent=2) + "\n")
+        try:
+            os.chmod(str(target), 0o600)
+        except OSError:
+            pass
 
     def write_prometheus_targets(self) -> None:
         """Prometheus reads these files, so only services that should be running are probed and scraped."""
         readiness = ["http://trino:8080/v1/info", "http://minio:9000/minio/health/ready",
-                     "http://airflow-api-server:8080/api/v2/monitor/health", "http://redpanda:8081/subjects"]
+                     "http://airflow-api-server:8080/api/v2/monitor/health", "http://redpanda:8081/subjects", "http://portal:8080/healthz"]
         if "analytics" in self.profiles:
             readiness.append("http://superset:8088/health")
         streaming = "streaming" in self.profiles
@@ -527,6 +561,8 @@ class Stack:
         files = [ROOT / "compose.yaml"]
         files += [ROOT / f"compose.{name}.yaml" for name in self.extensions]
         files.append(GENERATED / "compose.yaml")
+        if self.host_compat and compat_file().is_file():
+            files.append(compat_file())
         return files
 
     def compose_prefix(self, profiles: Iterable[str] = ()) -> List[str]:
@@ -558,7 +594,9 @@ class Stack:
 
     def active_services(self) -> List[Service]:
         """Services that should answer: everything in the configured profiles and extensions."""
-        return [s for s in SERVICES if (not s.profile or s.profile in self.profiles) and (not s.extension or s.extension in self.extensions)]
+        # In the secure profile storage publishes no port, so there is nothing to probe from the host; lakekeeper-init proves it is up.
+        return [s for s in SERVICES if (not s.profile or s.profile in self.profiles) and (not s.extension or s.extension in self.extensions)
+                and not (s.key == "minio" and "secure" in self.extensions)]
 
     def trino(self, user: str = "lakehouse") -> Trino:
         return Trino(self.port("trino"), user=user)
@@ -646,6 +684,60 @@ def require_docker(stack: Optional[Stack] = None) -> dict:
     return info
 
 
+def no_new_privileges_works() -> bool:
+    """False on hosts (for example snap-packaged Docker under AppArmor) where `no-new-privileges` stops every container from starting."""
+    result = subprocess.run(["docker", "run", "--rm", "--security-opt", "no-new-privileges:true", "hello-world"],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+    return not (result.returncode != 0 and "operation not permitted" in result.stdout.lower())
+
+
+def compat_content(stack: "Stack") -> Optional[str]:
+    """The override that drops `no-new-privileges` from every service that sets it, or None when there is nothing to drop."""
+    previous, stack.host_compat = stack.host_compat, False  # the model as the repository defines it, not as already overridden
+    try:
+        result = stack.compose("config", "--format", "json", profiles=ALL_PROFILES, check=False, capture=True)
+    finally:
+        stack.host_compat = previous
+    try:
+        services = json.loads(result.stdout)["services"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    lines = ["# Generated by ./lakehouse: this host rejects no-new-privileges, so it is removed here. Safe to delete.", "services:"]
+    for name, spec in sorted(services.items()):
+        options = spec.get("security_opt") or []
+        if "no-new-privileges:true" in options:
+            kept = [o for o in options if o != "no-new-privileges:true"]
+            lines += [f"  {name}:", f"    security_opt: !reset {json.dumps(kept)}"]
+    return "\n".join(lines) + "\n" if len(lines) > 2 else None
+
+
+def sync_host_compat(stack: "Stack") -> Optional[str]:
+    """Write or remove .pattern/compose.compat.yaml, which drops only `no-new-privileges` when the host cannot run it.
+
+    Returns a message when the workaround is active. All other hardening (dropped capabilities, loopback ports, non-root users) stays.
+    """
+    if stack.running_services():
+        if not compat_file().is_file():
+            return None
+        refreshed = compat_content(stack)  # a service added to a running stack (for example the portal) must be covered too
+        if refreshed and refreshed != compat_file().read_text(encoding="utf-8"):
+            compat_file().write_text(refreshed, encoding="utf-8")
+        return "applied"
+    if compat_file().is_file():
+        compat_file().unlink()
+    if no_new_privileges_works():
+        return None
+    content = compat_content(stack)
+    if content is None:
+        return None
+    if compose_version() < MIN_COMPOSE_RESET:
+        raise LakehouseError("This Docker host cannot run containers with no-new-privileges (common with snap-packaged Docker), "
+                             "and the workaround needs Docker Compose 2.24.4 or newer. Install Docker Engine from docs.docker.com/engine/install/ubuntu/ instead of the snap.")
+    GENERATED.mkdir(exist_ok=True)
+    compat_file().write_text(content, encoding="utf-8")
+    return "written"
+
+
 def port_owner(port: int, project: str) -> Tuple[str, bool]:
     """Return (container names publishing the port, True when they all belong to this project)."""
     def names(extra: Sequence[str]) -> List[str]:
@@ -677,6 +769,8 @@ SUPERSET_SECRET_KEY={secret}
 AIRFLOW_UID=50000
 NOTEBOOK_TOKEN={notebook}
 NOTEBOOK_UID={uid}
+LAKEKEEPER_DB_PASSWORD={lakekeeper_db}
+LAKEKEEPER_ENCRYPTION_KEY={lakekeeper_key}
 
 # --- Host ports -----------------------------------------------------------------------------
 # Written below only where the default was already taken on this machine when init ran.
@@ -686,6 +780,10 @@ NOTEBOOK_UID={uid}
 # LAKEHOUSE_EXTENSIONS=reference
 # TRINO_MEMORY_LIMIT=4g
 # AIRFLOW_SCHEDULER_MEMORY=4g
+# --- Secure profile (extension `secure`, see docs/SECURE-PROFILE.md) ----------------------------
+# SECURE_ACCESS_CONTROL=secure/policy/access-control.properties
+# SECURE_PLUGIN_DIR=secure/policy/plugin
+# SECURE_RUN_DIR=secure/policy/run
 """
 
 
@@ -705,7 +803,8 @@ def init_env(force: bool = False, quiet: bool = False, project: str = DEFAULT_PR
         say(f"Previous .env saved as {backup.name}")
     content = ENV_TEMPLATE.format(project=project, minio=generate_secret(), airflow=generate_secret(), superset=generate_secret(),
                                   notebook=generate_secret(), uid=os.getuid() if hasattr(os, "getuid") else 1000,
-                                  secret=generate_secret(42), ports=lines)
+                                  secret=generate_secret(42), ports=lines,
+                                  lakekeeper_db=generate_secret(), lakekeeper_key=generate_secret(32))
     ENV_FILE.write_text(content, encoding="utf-8")
     try:
         os.chmod(ENV_FILE, 0o600)
@@ -788,23 +887,62 @@ def print_endpoints(stack: Stack, show_secrets: bool = False) -> None:
         say("  (reveal passwords with: ./lakehouse info --show-secrets)")
 
 
+SERVICE_ROLES = {
+    "portal": "This page's server: every component with its login, and the data products found in Trino.",
+    "superset": "Charts and dashboards on your Iceberg tables. Start here: Dashboards > Shop overview.",
+    "airflow": "Scheduler. Runs the dbt marts (DAG shop_marts) and the smoke test on a schedule.",
+    "trino": "SQL engine. Queries Iceberg tables; catalog iceberg, schema shop.",
+    "console": "Browse Kafka topics and messages (Redpanda). Orders arrive on shop.orders.",
+    "flink": "Stream processing. Job aquifer-orders-to-iceberg writes Kafka events into Iceberg.",
+    "notebook": "JupyterLab with Python access to the lakehouse.",
+    "minio": "S3-compatible object storage. Holds the Iceberg data and metadata files.",
+    "iceberg-rest": "Iceberg REST catalogue. Knows which tables exist and where their files are; Trino and DuckDB ask it.",
+    "registry": "Schema Registry for Kafka message schemas.",
+    "grafana": "Platform health dashboards.",
+    "prometheus": "Metrics store behind Grafana.",
+    "showcase": "Customer Profile 360 reference showcase.",
+}
+
+HOME_COMMANDS = [
+    ("Run it", [("./lakehouse up", "start (or resume) the stack"), ("./lakehouse down", "stop, keep data"), ("./lakehouse status", "probe every service"),
+                ("./lakehouse doctor", "check Docker, memory, ports"), ("./lakehouse logs superset", "follow one service's logs")]),
+    ("Query", [("./lakehouse sql", "Trino shell"), ("./lakehouse duckdb", "DuckDB shell, tables under lake.shop"),
+               ("./lakehouse load file.csv", "load a CSV/TSV/JSONL into Iceberg"), ("./lakehouse connect", "DBeaver, Python, dbt, S3, Kafka snippets")]),
+    ("Build", [("./lakehouse dbt build", "rebuild the staging and mart models"), ("./lakehouse stream --events 500", "Kafka > Flink > Iceberg"),
+               ("./lakehouse demo", "reload the sample shop and dashboards"), ("./lakehouse flink", "show Flink jobs")]),
+    ("Look after it", [("./lakehouse info --show-secrets", "URLs and passwords"), ("./lakehouse backup", "archive all data"),
+                       ("./lakehouse reset", "delete everything and start clean")]),
+]
+
+HOME_TABLES = [
+    ("products, customers, orders", "raw sample shop (synthetic Acme Outdoor)"),
+    ("order_events", "orders streamed through Kafka and Flink"),
+    ("daily_revenue, customer_value", "dbt marts that feed the dashboards"),
+]
+
+
 def write_home(stack: Stack) -> Path:
-    """A local landing page with live status dots, generated with the configured ports."""
+    """A one-page welcome and cheatsheet with live status dots, generated with the configured ports."""
     cards = []
     for service in stack.active_services():
         login = ""
         if service.login:
-            login = f"<small>user <code>{html.escape(stack.env.get(service.login[0], ''))}</code> - password in <code>.env</code></small>"
+            login = f"user <code>{html.escape(stack.env.get(service.login[0]) or ('localadmin' if service.key == 'minio' else 'admin'))}</code>, password in <code>.env</code>"
         elif service.note:
-            login = f"<small>{html.escape(service.note)}</small>"
+            login = html.escape(service.note)
+        role = html.escape(SERVICE_ROLES.get(service.key, ""))
         cards.append(
             f'<a class="card" href="{html.escape(stack.url(service, token=True))}" target="_blank" rel="noopener"><span class="dot" data-probe="{html.escape(stack.probe_url(service))}"></span>'
-            f"<b>{html.escape(service.label)}</b><span>{html.escape(stack.url(service))}</span>{login}</a>")
-    try_it = ("<li><code>./lakehouse demo</code> loads the Acme Outdoor shop, runs dbt and seeds the dashboards</li>"
-              "<li><code>./lakehouse sql</code> opens a Trino shell on <code>iceberg.shop</code>; <code>./lakehouse duckdb</code> queries the same tables with DuckDB</li>"
-              "<li><code>./lakehouse stream --events 500</code> sends orders through Kafka and Flink into Iceberg; watch the streaming dashboard</li>"
-              "<li><code>./lakehouse dbt build</code> rebuilds the marts; the Airflow DAG <code>shop_marts</code> does the same on a schedule</li>")
-    page = HOME_TEMPLATE.replace("{{CARDS}}", "\n".join(cards)).replace("{{TRY}}", try_it).replace("{{PROJECT}}", html.escape(stack.project))
+            f"<b>{html.escape(service.label)}</b><span class=\"url\">{html.escape(stack.url(service))}</span><span class=\"role\">{role}</span>"
+            + (f"<small>{login}</small>" if login else "") + "</a>")
+    commands = "".join(
+        f"<div><h3>{html.escape(title)}</h3><dl>" + "".join(f"<dt><code>{html.escape(cmd)}</code></dt><dd>{html.escape(what)}</dd>" for cmd, what in rows) + "</dl></div>"
+        for title, rows in HOME_COMMANDS)
+    tables = "".join(f"<tr><td><code>{html.escape(name)}</code></td><td>{html.escape(what)}</td></tr>" for name, what in HOME_TABLES)
+    dashboard = f"http://localhost:{stack.port('superset')}{SUPERSET_DASHBOARD}" if "analytics" in stack.profiles else ""
+    first = (f'<a class="btn" href="{html.escape(dashboard)}" target="_blank" rel="noopener">Open the shop dashboard</a>' if dashboard else "")
+    page = (HOME_TEMPLATE.replace("{{CARDS}}", "\n".join(cards)).replace("{{COMMANDS}}", commands).replace("{{TABLES}}", tables)
+            .replace("{{FIRST}}", first).replace("{{PROJECT}}", html.escape(stack.project)))
     GENERATED.mkdir(exist_ok=True)
     target = GENERATED / "home.html"
     target.write_text(page, encoding="utf-8")
@@ -812,17 +950,34 @@ def write_home(stack: Stack) -> Path:
 
 
 HOME_TEMPLATE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AQUIFER - open data stack</title><style>
-:root{color-scheme:dark}body{margin:0;font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;background:#0d1117;color:#e6edf3}
-main{max-width:980px;margin:0 auto;padding:48px 24px}h1{font-size:2.4rem;margin:0;display:flex;align-items:center;gap:14px}p.lead{color:#9da7b3;margin:.4rem 0 2rem}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px}
-.card{display:flex;flex-direction:column;gap:2px;padding:16px 18px;border:1px solid #2b3440;border-radius:10px;background:#151b23;color:inherit;text-decoration:none}
-.card:hover{border-color:#58a6ff}.card span{color:#8b98a5;font-size:.85rem}.card small{color:#6e7a86;margin-top:4px}
+<title>AQUIFER - welcome</title><style>
+:root{color-scheme:dark light;--bg:#0d1117;--fg:#e6edf3;--mut:#8b98a5;--card:#151b23;--line:#2b3440;--code:#1f2630;--acc:#58a6ff}
+@media (prefers-color-scheme:light){:root{--bg:#fff;--fg:#1f2328;--mut:#59636e;--card:#f6f8fa;--line:#d1d9e0;--code:#eaeef2;--acc:#0969da}}
+body{margin:0;font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;background:var(--bg);color:var(--fg)}
+main{max-width:1040px;margin:0 auto;padding:36px 24px}header{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+h1{font-size:2.1rem;margin:0;display:flex;align-items:center;gap:14px}p.lead{color:var(--mut);margin:.3rem 0 0;flex-basis:100%}
+.btn{margin-left:auto;background:var(--acc);color:#fff;padding:8px 16px;border-radius:8px;text-decoration:none;font-weight:600}
+h2{margin:1.8rem 0 .6rem;font-size:1rem;text-transform:uppercase;letter-spacing:.06em;color:var(--mut)}h3{margin:.2rem 0 .3rem;font-size:.95rem}
+.flow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:.9rem}.flow b{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-weight:600}.flow i{color:var(--mut);font-style:normal}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.card{display:flex;flex-direction:column;gap:2px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:inherit;text-decoration:none}
+.card:hover{border-color:var(--acc)}.url{color:var(--mut);font-size:.8rem}.role{font-size:.88rem;margin-top:3px}.card small{color:var(--mut);margin-top:3px}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#6e7a86;margin-right:8px}.up{background:#3fb950}.down{background:#f85149}
-h2{margin:2.2rem 0 .6rem;font-size:1.1rem}code{background:#1f2630;padding:1px 6px;border-radius:5px}li{margin:.3rem 0}footer{margin-top:2.5rem;color:#6e7a86;font-size:.85rem}
-</style></head><body><main><h1><svg width="44" height="44" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#2563eb"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="url(#g)"/><path d="M10 40 L24 20 L33 31 L40 24 L54 40 Z" fill="#0b1220" opacity=".35"/><path d="M8 44 q6 -5 12 0 t12 0 t12 0 t12 0" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/><path d="M8 52 q6 -5 12 0 t12 0 t12 0 t12 0" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".6"/></svg>AQUIFER</h1><p class="lead">The open-source, on-premise data stack. Project <code>{{PROJECT}}</code>. Green dot: the service answers.</p>
-<div class="grid">{{CARDS}}</div><h2>Try this</h2><ul>{{TRY}}</ul>
-<footer>Development stack bound to localhost. Not for production or real customer data.</footer></main>
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:18px}dl{margin:0}dt{white-space:nowrap;margin-top:6px}dd{margin:1px 0 0 2px;color:var(--mut);font-size:.85rem}
+code{background:var(--code);padding:1px 6px;border-radius:5px;font-size:.85rem}table{border-collapse:collapse}td{padding:3px 14px 3px 0;vertical-align:top}td:last-child{color:var(--mut)}
+ul{margin:.2rem 0;padding-left:1.2rem}li{margin:.2rem 0}footer{margin-top:1.8rem;color:var(--mut);font-size:.82rem}
+@media print{body{background:#fff;color:#000;font-size:11px}main{padding:0}.btn{display:none}.card{break-inside:avoid}.dot{display:none}}
+</style></head><body><main><header><h1><svg width="40" height="40" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#2563eb"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="url(#g)"/><path d="M8 44 q6 -5 12 0 t12 0 t12 0 t12 0" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/><path d="M8 52 q6 -5 12 0 t12 0 t12 0 t12 0" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".6"/></svg>Welcome to AQUIFER</h1>{{FIRST}}
+<p class="lead">An open-source data platform running entirely on this machine. Project <code>{{PROJECT}}</code>. A green dot means the service answers.</p></header>
+<h2>How data flows</h2>
+<div class="flow"><b>Kafka / Redpanda</b><i>events &rarr;</i><b>Flink</b><i>&rarr;</i><b>Iceberg tables on MinIO</b><i>&larr; SQL &rarr;</i><b>Trino &middot; DuckDB &middot; dbt</b><i>&rarr;</i><b>Superset dashboards</b><i>&nbsp;&nbsp;scheduled by</i><b>Airflow</b></div>
+<h2>What is running</h2><div class="grid">{{CARDS}}</div>
+<div class="cols"><div><h2>Sample data: iceberg.shop</h2><table>{{TABLES}}</table>
+<p><code>./lakehouse sql "SELECT country, round(sum(net_revenue)) AS revenue FROM shop.daily_revenue GROUP BY 1 ORDER BY 2 DESC"</code></p></div>
+<div><h2>Good first steps</h2><ul><li>Open the shop dashboard, then the streaming one</li><li>Run <code>./lakehouse stream --events 500</code> and watch it update</li>
+<li>Open Redpanda Console to see the <code>shop.orders</code> topic</li><li>Browse the Iceberg files in MinIO</li><li>Trigger the <code>shop_marts</code> DAG in Airflow</li></ul></div></div>
+<h2>Commands (run in the aquifer folder)</h2><div class="cols">{{COMMANDS}}</div>
+<footer>Settings and passwords live in <code>.env</code>; generated files in <code>.pattern/</code>; data in Docker volumes. Something wrong? <code>./lakehouse doctor</code>, then <code>./lakehouse logs &lt;service&gt;</code>. Development stack bound to localhost; not for production or real customer data.</footer></main>
 <script>document.querySelectorAll('[data-probe]').forEach(function(d){fetch(d.dataset.probe,{mode:'no-cors'}).then(function(){d.classList.add('up')}).catch(function(){d.classList.add('down')})})</script>
 </body></html>
 """
@@ -880,6 +1035,9 @@ def run_checks(stack: Stack, strict_ports: bool = True) -> int:
                 record("ok", f"Docker memory {memory:.1f} GB, {info.get('NCPU', '?')} CPUs")
 
     heading("Configuration")
+    if info and (sync_host_compat(stack) or compat_file().is_file()):
+        record("warn", "This host cannot run 'no-new-privileges' (typical for snap Docker with AppArmor)",
+               "AQUIFER disables only that option on this machine (.pattern/compose.compat.yaml); other hardening stays. Docker Engine from docs.docker.com/engine/install/ubuntu is the cleaner fix.")
     record("ok", f"Preset {stack.effective['preset']}, profiles {stack.profiles or 'none'}, extensions {stack.extensions or 'none'}")
     if info:
         result = stack.compose("config", "--quiet", profiles=ALL_PROFILES, check=False, capture=True)
@@ -898,9 +1056,32 @@ def run_checks(stack: Stack, strict_ports: bool = True) -> int:
         if info and subprocess.run(["docker", "volume", "inspect", volume], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
             record("fail", f"Reference extension needs the Docker volume '{volume}'", "Start the local Jenkins stack and initialise the reference deployment (docs/EXTENSIONS.md).")
 
+    if "finances" in stack.extensions:
+        finances = (Path(stack.env["FINANCES_DIR"]) if stack.env.get("FINANCES_DIR") else ROOT / "../../04-PERSONAL/finances").resolve()
+        if (finances / "aquifer" / "dbt" / "dbt_project.yml").is_file():
+            record("ok", f"Finances extension: {finances} found")
+        else:
+            record("fail", f"Finances extension needs the finances project at {finances}", "Check it out there, set FINANCES_DIR in .env, or remove 'finances' from extensions (docs/EXTENSIONS.md).")
+
+    if "secure" in stack.extensions:
+        for variable, kind, default in (("SECURE_ACCESS_CONTROL", "file", "secure/policy/access-control.properties"),
+                                        ("SECURE_PLUGIN_DIR", "dir", "secure/policy/plugin"),
+                                        ("SECURE_RUN_DIR", "dir", "secure/policy/run")):
+            path = (ROOT / stack.env.get(variable, default)).resolve()
+            present = path.is_file() if kind == "file" else (path.is_dir() and any(path.iterdir()))
+            if present:
+                record("ok", f"Secure profile: {variable} -> {path}")
+            else:
+                record("fail", f"Secure profile needs {variable} to point at an existing {kind} with content ({path})",
+                       "Point it at a policy pack in .env (see docs/SECURE-PROFILE.md).")
+        unauthenticated = sorted(set(stack.profiles) & {"analytics", "streaming", "notebook", "spark"})
+        if unauthenticated:
+            record("warn", f"Profiles {', '.join(unauthenticated)} reach Trino without a principal; the secure Trino will refuse them",
+                   "Leave them off until they carry a named principal (docs/SECURE-PROFILE.md).")
+
     heading("Ports (127.0.0.1)")
     names = PORT_LABELS
-    needed = ["trino", "airflow", "console", "minio_api", "minio_console", "registry", "kafka"]
+    needed = ["trino", "airflow", "console", "minio_api", "minio_console", "registry", "kafka", "portal"]
     if "analytics" in stack.profiles:
         needed.append("superset")
     if "observability" in stack.profiles:
@@ -911,6 +1092,10 @@ def run_checks(stack: Stack, strict_ports: bool = True) -> int:
         needed.append("notebook")
     if "reference" in stack.extensions:
         needed.append("showcase")
+    if "secure" in stack.extensions:
+        needed.append("lakekeeper")
+    if "databricks" in stack.extensions:
+        needed += ["unitycatalog", "spark_connect", "spark_ui"]
     busy = 0
     for name in needed:
         port = stack.port(name)
@@ -957,8 +1142,10 @@ def cmd_up(args) -> int:
         raise LakehouseError(f"Unknown profile(s): {', '.join(unknown)}. Choose from: {', '.join(OPTIONAL_PROFILES)}")
     stack.effective["profiles"] = list(dict.fromkeys(stack.profiles + extra))
     stack.write_prometheus_targets()
+    stack.write_portal_catalogue()
     require_docker(stack)
     started = time.monotonic()
+    sync_host_compat(stack)
     if not stack.running_services():
         heading("Preflight")
         if run_checks(stack) != 0:
@@ -1032,8 +1219,30 @@ def cmd_status(args) -> int:
     return 1 if failures else 0
 
 
+LOGIN_CONTAINERS = {"superset": ["superset"], "airflow": ["airflow-api-server"], "minio": ["minio"], "notebook": ["notebook"]}
+
+
+def login_records(stack: Stack) -> List[dict]:
+    """Logins as data, for tools such as `containers` that show them next to each container."""
+    records = []
+    for service in stack.active_services():
+        if service.login:
+            user = stack.env.get(service.login[0]) or ("localadmin" if service.key == "minio" else "admin")
+            secret = stack.env.get(service.login[1], "")
+        elif service.token_env:
+            user, secret = "(token)", stack.env.get(service.token_env, "")
+        else:
+            continue
+        records.append({"service": service.key, "label": service.label, "url": stack.url(service), "user": user, "password": secret,
+                        "containers": LOGIN_CONTAINERS.get(service.key, [service.key])})
+    return records
+
+
 def cmd_info(args) -> int:
     stack = Stack.load()
+    if args.json:
+        print(json.dumps({"project": stack.project, "logins": login_records(stack) if args.show_secrets else []}, indent=2))
+        return 0
     heading("Endpoints")
     print_endpoints(stack, show_secrets=args.show_secrets)
     say(f"\n  Project {stack.project}; preset {stack.effective['preset']}; profiles {', '.join(stack.profiles) or 'none'}; extensions {', '.join(stack.extensions) or 'none'}")
@@ -1067,6 +1276,46 @@ def connection_guide(stack: Stack, show_secrets: bool = False) -> str:
           CLI          ./lakehouse compose exec redpanda rpk topic list
 
         Inside the Docker network use trino:8080, minio:9000, redpanda:9092, iceberg-rest:8181 (the catalog is not published to the host).""")
+
+
+def connection_sections(stack: Stack) -> Dict[str, str]:
+    """connection_guide() split by topic (trino, minio, kafka); secrets stay placeholders."""
+    topics = (("Trino", "trino"), ("Object storage", "minio"), ("Kafka", "kafka"))
+    sections: Dict[str, str] = {}
+    for block in connection_guide(stack).split("\n\n"):
+        for prefix, topic in topics:
+            if block.startswith(prefix):
+                sections[topic] = block
+    return sections
+
+
+PORTAL_CONNECTIONS = {"trino": "trino", "minio": "minio", "console": "kafka"}
+
+
+def portal_catalogue(stack: Stack) -> dict:
+    """What the portal shows: one entry per active service, with the host URL to open, probes, role, group and login."""
+    logins = {record["service"]: record for record in login_records(stack)}
+    sections = connection_sections(stack)
+    services = []
+    for service in stack.active_services():
+        if service.key == "portal":
+            continue
+        entry = {"key": service.key, "label": service.label, "role": SERVICE_ROLES.get(service.key, ""), "group": service.group,
+                 "url": stack.url(service, token=True), "probeUrl": stack.probe_url(service), "internalProbe": service.internal,
+                 "note": service.note, "login": None}
+        record = logins.get(service.key)
+        if record:
+            entry["login"] = {"user": "" if service.token_env else record["user"], "password": record["password"]}
+            if service.token_env:
+                entry["login"]["secretLabel"] = "Token"
+        if service.key in PORTAL_CONNECTIONS:
+            entry["connection"] = sections.get(PORTAL_CONNECTIONS[service.key], "")
+        services.append(entry)
+        if service.key == "trino" and "secure" not in stack.extensions:
+            services.append({"key": "iceberg-rest", "label": "Iceberg REST catalogue", "group": "Platform", "role": SERVICE_ROLES["iceberg-rest"],
+                             "url": "", "probeUrl": "", "internalProbe": "http://iceberg-rest:8181/v1/config", "login": None,
+                             "note": "Not published to the host; reachable inside the Docker network at iceberg-rest:8181"})
+    return {"version": 1, "project": stack.project, "trinoPort": stack.port("trino"), "services": services}
 
 
 def cmd_connect(args) -> int:
@@ -1299,7 +1548,13 @@ def cmd_demo(args, stack: Optional[Stack] = None) -> int:
     if "analytics" in stack.profiles and not args.skip_dashboards:
         if "superset" in stack.running_services():
             say("\nSeeding Superset (connection, datasets, charts, dashboards) ...")
-            result = stack.compose("exec", "-T", "superset", "python", "/app/analytics/bootstrap.py", check=False)
+            result = None
+            for attempt in range(3):  # a freshly started Superset can refuse its first exec; retry before giving up
+                result = stack.compose("exec", "-T", "superset", "python", "/app/analytics/bootstrap.py", check=False, capture=True)
+                if result.returncode == 0:
+                    break
+                time.sleep(10)
+            say("\n".join(line for line in (result.stdout or "").splitlines() if line.startswith("[analytics]") or result.returncode != 0))
             if result.returncode == 0:
                 say(f"Dashboard: http://localhost:{stack.port('superset')}{SUPERSET_DASHBOARD}")
                 if streaming:
@@ -1643,6 +1898,17 @@ def cmd_analytics_check(args) -> int:
     return stack.compose("exec", "-T", "superset", "python", "/app/analytics/verify.py", profiles=ALL_PROFILES, check=False).returncode
 
 
+def cmd_databricks_check(args) -> int:
+    """Acceptance check of the `databricks` extension: Spark over Spark Connect, Unity Catalog names, Delta, MinIO, Kafka."""
+    stack = Stack.load()
+    require_docker(stack)
+    if "databricks" not in stack.extensions:
+        raise LakehouseError("The databricks extension is not enabled. Add 'databricks' to extensions in pattern.yaml (or set LAKEHOUSE_EXTENSIONS=databricks), then run ./lakehouse up.")
+    if "spark-connect" not in stack.running_services():
+        raise LakehouseError("Spark Connect is not running. Start the stack with ./lakehouse up first.")
+    return stack.compose("exec", "-T", "spark-connect", "python3", "/opt/spark/checks/databricks_check.py", check=False).returncode
+
+
 def cmd_spark_check(args) -> int:
     stack = Stack.load()
     require_docker(stack)
@@ -1671,8 +1937,9 @@ def cmd_lint(args) -> int:
     """Validate the compose model for every extension and profile combination (used by CI)."""
     stack = Stack.load()
     require_docker(stack)
+    stack.host_compat = False
     failures = 0
-    for extensions in ([], ["reference"]):
+    for extensions in ([], ["reference"], ["finances"], ["secure"], ["databricks"]):
         stack.effective["extensions"] = extensions
         result = stack.compose("config", "--quiet", profiles=ALL_PROFILES, check=False, capture=True)
         label = "core" + (" + " + ", ".join(extensions) if extensions else "")
@@ -1682,6 +1949,123 @@ def cmd_lint(args) -> int:
             bad(f"compose model invalid: {label}\n{result.stdout}")
             failures += 1
     return 1 if failures else 0
+
+
+IMAGE_LOCK = "images.lock"
+LOCAL_IMAGE_PREFIX = "aquifer-"  # images this repository builds itself; everything else is pulled and must be locked
+
+
+def external_image_refs(root: Path) -> Dict[str, str]:
+    """Every pulled image the repository depends on, as {reference: where it is used}.
+
+    Reads `image:` lines of compose*.yaml and the `FROM` lines of */Dockerfile (resolving their `ARG` defaults).
+    Images built here (aquifer-*) and Dockerfile build stages are not pulled, so they are not listed.
+    """
+    refs: Dict[str, str] = {}
+    for compose in sorted(root.glob("compose*.yaml")):
+        for number, line in enumerate(compose.read_text(encoding="utf-8").splitlines(), 1):
+            found = re.match(r"\s*image:\s*['\"]?([^\s'\"#]+)", line)
+            if found and not found.group(1).startswith(LOCAL_IMAGE_PREFIX):
+                refs.setdefault(found.group(1), f"{compose.name}:{number}")
+    for dockerfile in sorted(root.glob("*/Dockerfile")):
+        args: Dict[str, str] = {}
+        stages: set = set()
+        for number, line in enumerate(dockerfile.read_text(encoding="utf-8").splitlines(), 1):
+            arg = re.match(r"\s*ARG\s+(\w+)=(\S+)", line)
+            if arg:
+                args.setdefault(arg.group(1), arg.group(2))
+            frm = re.match(r"\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", line, re.IGNORECASE)
+            if frm:
+                ref = re.sub(r"\$\{(\w+)\}", lambda m: args.get(m.group(1), m.group(0)), frm.group(1))
+                if ref not in stages:
+                    refs.setdefault(ref, f"{dockerfile.parent.name}/Dockerfile:{number}")
+                if frm.group(2):
+                    stages.add(frm.group(2))
+    return refs
+
+
+def read_image_lock(root: Path) -> Dict[str, str]:
+    """Parse images.lock: one `<reference> <sha256 digest>` per line; `#` starts a comment."""
+    path = root / IMAGE_LOCK
+    if not path.is_file():
+        return {}
+    lock: Dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        parts = line.split("#", 1)[0].split()
+        if len(parts) == 2 and re.fullmatch(r"sha256:[0-9a-f]{64}", parts[1]):
+            lock[parts[0]] = parts[1]
+    return lock
+
+
+def local_image_digest(ref: str) -> Optional[str]:
+    """The registry digest of `ref` as pulled on this machine, or None when it is not present."""
+    result = subprocess.run(["docker", "image", "inspect", "--format", "{{json .RepoDigests}}", ref],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True)
+    if result.returncode != 0:
+        return None
+    name = ref.rsplit(":", 1)[0] if ":" in ref.rsplit("/", 1)[-1] else ref
+    for digest in json.loads(result.stdout or "[]") or []:
+        repo, _, value = digest.partition("@")
+        if repo in (name, "docker.io/" + name, "docker.io/library/" + name) or repo.endswith("/" + name):
+            return value
+    return None
+
+
+def remote_image_digest(ref: str) -> Optional[str]:
+    result = subprocess.run(["docker", "buildx", "imagetools", "inspect", ref, "--format", "{{.Manifest.Digest}}"],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True)
+    value = result.stdout.strip()
+    return value if result.returncode == 0 and re.fullmatch(r"sha256:[0-9a-f]{64}", value) else None
+
+
+def cmd_lock_check(args) -> int:
+    """Every pulled image must be in images.lock with a digest. With --local, images present here must also match it."""
+    refs, lock = external_image_refs(ROOT), read_image_lock(ROOT)
+    failures = 0
+    for ref, where in sorted(refs.items()):
+        if ref not in lock:
+            bad(f"not in {IMAGE_LOCK}: {ref} ({where}). Run ./lakehouse lock-write and review the diff.")
+            failures += 1
+    for ref in sorted(set(lock) - set(refs)):
+        warn(f"{IMAGE_LOCK} lists {ref}, which nothing uses any more")
+    compared = 0
+    if getattr(args, "local", False):
+        for ref, digest in sorted(lock.items()):
+            if ref not in refs:
+                continue
+            here = local_image_digest(ref)
+            if here is None:
+                warn(f"not pulled on this machine, so not compared: {ref}")
+                continue
+            compared += 1
+            if here != digest:
+                bad(f"drift: {ref} is {here[:19]}... here but the lock says {digest[:19]}...")
+                failures += 1
+    if not failures:
+        ok(f"{len(refs)} pulled images, all locked by digest" + (f"; {compared} present here and matching" if getattr(args, "local", False) else ""))
+    return 1 if failures else 0
+
+
+def cmd_lock_write(args) -> int:
+    """Record the digest of every pulled image: the local image when present, else the registry's (needs a network)."""
+    refs, old = external_image_refs(ROOT), read_image_lock(ROOT)
+    lines = ["# Pulled images by digest. Generated by `./lakehouse lock-write`; check with `./lakehouse lock-check [--local]`.",
+             "# A tag can move; a digest cannot. Review the diff before committing, and bump compose tags deliberately."]
+    failures = 0
+    for ref in sorted(refs):
+        digest = local_image_digest(ref) or remote_image_digest(ref)
+        if digest is None:
+            bad(f"cannot resolve a digest for {ref} ({refs[ref]}): pull it, or check the network")
+            failures += 1
+            continue
+        if ref in old and old[ref] != digest:
+            warn(f"changed: {ref}")
+        lines.append(f"{ref} {digest}")
+    if failures:
+        return 1
+    (ROOT / IMAGE_LOCK).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    ok(f"wrote {IMAGE_LOCK}: {len(refs)} images")
+    return 0
 
 
 def cmd_catalog_restore_check(args) -> int:
@@ -1731,7 +2115,7 @@ def cmd_security_check(args) -> int:
     try:
         stack.compose("up", "--detach", "--no-deps", "--wait", "--wait-timeout", "150", "trino-secure", profiles=["security-validation"])
         subprocess.run(["docker", "run", "--rm", "--network", f"{stack.project}_default", "--user", f"{os.getuid()}:0", "--cap-drop", "ALL",
-                        "--security-opt", "no-new-privileges:true", "--env", "PYTHONUSERBASE=/home/airflow/.local", "--entrypoint", "python",
+                        *([] if compat_file().is_file() else ["--security-opt", "no-new-privileges:true"]), "--env", "PYTHONUSERBASE=/home/airflow/.local", "--entrypoint", "python",
                         "-v", f"{credentials}/ca.crt:/credentials/ca.crt:ro",
                         "-v", f"{credentials}/customer-profile-reference.password:/credentials/customer-profile-reference.password:ro",
                         "-v", f"{credentials}/showcase.password:/credentials/showcase.password:ro",
@@ -1778,6 +2162,7 @@ def build_parser() -> argparse.ArgumentParser:
     restart.add_argument("service", nargs="?")
     add("status", cmd_status, "show containers and probe every endpoint (non-zero when something is down)", aliases=["ps"])
     info = add("info", cmd_info, "print URLs and logins", aliases=["urls"])
+    info.add_argument("--json", action="store_true", help="logins as JSON (needs --show-secrets)")
     info.add_argument("--show-secrets", action="store_true", help="print passwords from .env")
     connect = add("connect", cmd_connect, "connection snippets for DBeaver, Python, dbt, S3 and Kafka tools", aliases=["connections"])
     connect.add_argument("--show-secrets", action="store_true", help="print the MinIO secret key from .env")
@@ -1824,12 +2209,15 @@ def build_parser() -> argparse.ArgumentParser:
     compose = add("compose", cmd_compose, "run any docker compose command with this project's files")
     compose.add_argument("args", nargs=argparse.REMAINDER)
     add("lint", cmd_lint, "validate the compose model for all extension combinations")
+    add("lock-check", cmd_lock_check, "every pulled image is pinned by digest in images.lock").add_argument("--local", action="store_true", help="also compare with the images pulled on this machine")
+    add("lock-write", cmd_lock_write, "record the digest of every pulled image in images.lock")
     add("pattern", cmd_pattern, "print the effective non-secret configuration")
     add("pattern-check", cmd_pattern_check, "FLUID acceptance example (reference extension)")
     add("analytics", cmd_analytics, "start only Superset")
     add("analytics-check", cmd_analytics_check, "run every seeded chart through Trino")
     add("observability", cmd_observability, "start Prometheus and Grafana")
     add("spark-check", cmd_spark_check, "bounded Spark structured streaming check")
+    add("databricks-check", cmd_databricks_check, "Spark, Unity Catalog and Delta acceptance check (databricks extension)")
     add("catalog-restore-check", cmd_catalog_restore_check, "restore the Iceberg catalog into an isolated database")
     add("security-check", cmd_security_check, "TLS and password authentication candidate (macOS, Linux, WSL)")
     return parser

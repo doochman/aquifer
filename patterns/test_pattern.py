@@ -55,12 +55,29 @@ class PatternTests(unittest.TestCase):
         self.assertEqual(render.resolve(self.config())["extensions"], [])
         self.assertEqual(render.effective(resolved, {"LAKEHOUSE_EXTENSIONS": ""})["extensions"], [])
         self.assertEqual(render.effective(render.resolve(self.config()), {"LAKEHOUSE_EXTENSIONS": "reference"})["extensions"], ["reference"])
-        for invalid in (["unknown"], ["reference", "reference"], "reference"):
+        self.assertEqual(render.resolve({**self.config(), "extensions": ["finances"]})["extensions"], ["finances"])
+        self.assertEqual(render.resolve({**self.config(), "extensions": ["reference", "finances"]})["extensions"], ["reference", "finances"])
+        self.assertEqual(render.effective(render.resolve(self.config()), {"LAKEHOUSE_EXTENSIONS": "finances"})["extensions"], ["finances"])
+        for invalid in (["unknown"], ["reference", "reference"], ["finances", "finances"], "reference"):
             with self.subTest(invalid=invalid):
                 with self.assertRaises(ValueError):
                     render.resolve({**self.config(), "extensions": invalid})
         with self.assertRaises(ValueError):
             render.effective(resolved, {"LAKEHOUSE_EXTENSIONS": "unknown"})
+    def test_databricks_extension_is_registered_with_its_own_ports(self) -> None:
+        self.assertEqual(render.resolve({**self.config(), "extensions": ["databricks"]})["extensions"], ["databricks"])
+        ports = render.resolve(self.config())["ports"]
+        self.assertEqual((ports["unitycatalog"], ports["spark_connect"], ports["spark_ui"]), (8086, 15002, 8285))
+        self.assertEqual(render.effective(render.resolve(self.config()), {"LAKEHOUSE_EXTENSIONS": "databricks", "HOST_SPARK_UI_PORT": "18285"})["ports"]["spark_ui"], 18285)
+        with self.assertRaises(ValueError):
+            render.effective(render.resolve(self.config()), {"HOST_UNITYCATALOG_PORT": "8093"})
+
+    def test_secure_extension_is_registered_with_its_own_port(self) -> None:
+        self.assertEqual(render.resolve({**self.config(), "extensions": ["secure"]})["extensions"], ["secure"])
+        self.assertEqual(render.resolve(self.config())["ports"]["lakekeeper"], 8185)
+        self.assertEqual(render.effective(render.resolve(self.config()), {"LAKEHOUSE_EXTENSIONS": "secure", "HOST_LAKEKEEPER_PORT": "18182"})["ports"]["lakekeeper"], 18182)
+        with self.assertRaises(ValueError):
+            render.effective(render.resolve(self.config()), {"HOST_LAKEKEEPER_PORT": "8093"})
 
 
 if __name__ == "__main__":
